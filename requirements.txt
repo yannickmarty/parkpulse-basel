@@ -1,0 +1,11 @@
+# Packages for the Streamlit app (Streamlit Cloud installs them automatically)
+# Important: use the same scikit-learn version as on the computer where you trained the model
+# (check it with "pip show scikit-learn" and write it here, e.g. scikit-learn==1.7.2)
+streamlit
+pandas
+scikit-learn
+joblib
+holidays
+matplotlib
+requests
+python-dateutil
