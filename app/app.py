@@ -205,7 +205,7 @@ def schulfreie_tage_laden():
 
 
 # ----------------------------------------------------------------------------------
-# 4. Herbstmesse and Fasnacht (copied from notebook 01)
+# 4. Major Basel events (copied from notebook 01)
 # ----------------------------------------------------------------------------------
 
 def herbstmesse_tage(jahre):
@@ -227,6 +227,28 @@ def fasnacht_tage(jahre):
     for jahr in jahre:
         montag = easter(jahr) - dt.timedelta(days=41)
         tage.extend(pd.date_range(montag, montag + dt.timedelta(days=2)).date)
+    return tage
+
+
+def weihnachtsmarkt_tage(jahre):
+    # Thursday before the 1st Sunday of Advent until 23 December
+    tage = []
+    for jahr in jahre:
+        tag_25_dez = dt.date(jahr, 12, 25)
+        advent_4 = tag_25_dez - dt.timedelta(days=tag_25_dez.weekday() + 1)
+        advent_1 = advent_4 - dt.timedelta(days=21)
+        start = advent_1 - dt.timedelta(days=3)
+        ende = dt.date(jahr, 12, 23)
+        tage.extend(pd.date_range(start, ende).date)
+    return tage
+
+
+def fantasy_basel_tage(jahre):
+    # Ascension Thursday (39 days after Easter Sunday) to Saturday (3 days)
+    tage = []
+    for jahr in jahre:
+        auffahrt = easter(jahr) + dt.timedelta(days=39)
+        tage.extend(pd.date_range(auffahrt, auffahrt + dt.timedelta(days=2)).date)
     return tage
 
 
@@ -259,6 +281,8 @@ def prognose_berechnen(heute):
     tabelle["schulfrei"] = tabelle["datum"].isin(schulfreie_tage_laden())
     tabelle["herbstmesse"] = tabelle["datum"].isin(herbstmesse_tage(jahre))
     tabelle["fasnacht"] = tabelle["datum"].isin(fasnacht_tage(jahre))
+    tabelle["weihnachtsmarkt"] = tabelle["datum"].isin(weihnachtsmarkt_tage(jahre))
+    tabelle["fantasy_basel"] = tabelle["datum"].isin(fantasy_basel_tage(jahre))
 
     # 5.4 Weather: forecast for the next 16 days, after that the typical weather
     tabelle = pd.merge(tabelle, wetter_prognose_laden(), on=["datum", "uhrzeit"], how="left")
@@ -382,6 +406,10 @@ with tab_tag:
         besonders.append("Herbstmesse")
     if tag["fasnacht"].iloc[0]:
         besonders.append("Fasnacht")
+    if tag["weihnachtsmarkt"].iloc[0]:
+        besonders.append("Weihnachtsmarkt")
+    if tag["fantasy_basel"].iloc[0]:
+        besonders.append("Fantasy Basel")
     if len(besonders) > 0:
         st.info("Special day: " + ", ".join(besonders))
 

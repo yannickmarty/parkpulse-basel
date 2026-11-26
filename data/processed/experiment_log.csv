@@ -1,0 +1,4 @@
+experiment,n_train,n_test,n_features,test_start,test_end,RMSE_linreg,MAE_linreg,RMSE_tree,MAE_tree,RMSE_rf_tuned,MAE_rf_tuned,RMSE_rf_app,MAE_rf_app,RMSE_boost,MAE_boost
+0_baseline,247727,104917,30,2026-01-01,2026-11-25,15.877,11.328,13.87,9.378,12.74,8.521,12.785,8.814,13.176,8.598
+1_frozen_filter,238962,102737,30,2026-01-01,2026-11-25,15.288,10.966,13.667,9.239,12.138,8.265,12.284,8.602,12.632,8.353
+2_added_events,238962,102737,32,2026-01-01,2026-11-25,15.234,10.912,13.575,9.169,12.059,8.222,12.285,8.633,12.543,8.424
