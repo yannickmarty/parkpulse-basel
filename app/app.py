@@ -142,12 +142,13 @@ def live_daten_laden():
 
 
 @st.cache_data(ttl=3600)
-def belegung_vor_91_tagen_laden(heute):
-    # Occupancy of all car parks in the last 91 days (data.bs.ch, dataset 100014, same as in notebook 01).
-    # For a date in the future, this is the "occupancy from 91 days before".
-    # where: only the last 91 days. select: only the 3 columns we need (makes the download smaller).
+def belegung_median_91_laden(heute):
+    # Occupancy of all car parks in the last 140 days (data.bs.ch, dataset 100014, same as in notebook 01).
+    # For a date in the future, we compute the 8-week rolling median (91, 98, ..., 140 days before)
+    # so single holidays or big events 91 days ago do not distort today's forecast.
+    # where: last 140 days (91 + 7*7 extra weeks). select: only the 3 columns we need (makes the download smaller).
     parameter = {"select": "published, id, auslastungen",
-                 "where": f"published >= date'{heute - dt.timedelta(days=TAGE_VORAUS)}'",
+                 "where": f"published >= date'{heute - dt.timedelta(days=TAGE_VORAUS + 49)}'",
                  "timezone": "Europe/Zurich"}
     # urlencode turns the parameters into a valid web address (e.g. spaces become %20)
     url = API + "100014/exports/csv?" + urlencode(parameter)
@@ -155,18 +156,30 @@ def belegung_vor_91_tagen_laden(heute):
         belegung = pd.read_csv(url, sep=";")
     except Exception:
         # If the API doesn't answer, we return an empty table. The app then uses the typical values.
-        return pd.DataFrame(columns=["id", "datum", "uhrzeit", "auslastung_vor_91_tagen"])
+        return pd.DataFrame(columns=["id", "datum", "uhrzeit", "auslastung_median_91"])
 
     belegung["stunde"] = pd.to_datetime(belegung["published"], utc=True).dt.tz_convert("Europe/Zurich")
 
-    # Move every value 91 days forward (same idea as in notebook 01):
-    # the occupancy of 1 September is used as feature for 1 December.
-    belegung["datum"] = belegung["stunde"].dt.date + dt.timedelta(days=TAGE_VORAUS)
+    # Extract local date and hour first (before shifting), so daylight saving time stays accurate
+    belegung["datum"] = belegung["stunde"].dt.date
     belegung["uhrzeit"] = belegung["stunde"].dt.hour
 
     # One value per car park and hour (average, same as in notebook 01)
     belegung = belegung.groupby(["id", "datum", "uhrzeit"], as_index=False)["auslastungen"].mean()
-    belegung = belegung.rename(columns={"auslastungen": "auslastung_vor_91_tagen"})
+
+    # Move every value forward by 91, 98, ..., 140 days (8 consecutive weeks, same idea as in notebook 01):
+    # e.g. the occupancy of 1 September (and the 7 weeks before it) is used as feature for 1 December.
+    alle_lags = []
+    for woche in range(8):
+        tage = TAGE_VORAUS + woche * 7
+        hilfs = belegung.copy()
+        hilfs["datum"] = hilfs["datum"] + dt.timedelta(days=tage)
+        alle_lags.append(hilfs)
+
+    # Combine all 8 shifted weeks and take the median per car park, date and hour
+    belegung = pd.concat(alle_lags, ignore_index=True)
+    belegung = belegung.groupby(["id", "datum", "uhrzeit"], as_index=False)["auslastungen"].median()
+    belegung = belegung.rename(columns={"auslastungen": "auslastung_median_91"})
     return belegung
 
 
@@ -294,10 +307,10 @@ def prognose_berechnen(heute):
     # 5.5 Traffic: typical traffic of this weekday and hour (see explanation in section 2)
     tabelle = pd.merge(tabelle, verkehr_typisch, on=["wochentag", "uhrzeit"], how="left")
 
-    # 5.6 Occupancy from 91 days before (API). If a value is missing, take the typical occupancy.
-    tabelle = pd.merge(tabelle, belegung_vor_91_tagen_laden(heute), on=["id", "datum", "uhrzeit"], how="left")
+    # 5.6 8-week rolling median occupancy (91–140 days before, API). If a value is missing, take the typical occupancy.
+    tabelle = pd.merge(tabelle, belegung_median_91_laden(heute), on=["id", "datum", "uhrzeit"], how="left")
     tabelle = pd.merge(tabelle, belegung_typisch, on=["id", "wochentag", "uhrzeit"], how="left")
-    tabelle["auslastung_vor_91_tagen"] = tabelle["auslastung_vor_91_tagen"].fillna(tabelle["belegung_typisch"])
+    tabelle["auslastung_median_91"] = tabelle["auslastung_median_91"].fillna(tabelle["belegung_typisch"])
 
     # 5.7 Car park as dummy columns (same as get_dummies in notebook 03): e.g. id_baselparkhauscity = True/False
     for spalte in modell.feature_names_in_:
