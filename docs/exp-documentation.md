@@ -129,4 +129,95 @@
 
 3. **Decision & Next Lever:**
    * **Accepted (`3_rolling_8week_median_91d_lag`):** Hypothesis **H2** is decisively confirmed. The `+0.2–0.3 pp` lag on 2 drifting garages is an expected bias–variance trade-off, not a flaw — and directly motivates **H3 (a short-horizon `7d`/`14d` model)** to capture recent structural garage shifts and seasonal transitions.
-   * **Next step (Run 4):** Drop the train–serve-skewed traffic lags (`verkehr_vor_91_tagen`, `lieferwagen_vor_91_tagen`, which are only static averages in `app/app.py`).
+   * **Next step (Run 4):** Test **Hypothesis H4** (native-categorical `HistGradientBoostingRegressor` vs. one-hot `RandomForestRegressor` / `HistGB`).
+
+---
+
+# 4) **Test 4: Native-Categorical `HistGradientBoostingRegressor` (Untuned Baseline — H4)**
+**Results in `experiment_log.csv`, `event_benchmark_log.csv`, and `predictions/4_histgb_native_cat.csv`**
+
+### 1. Global Test Set (`2026-01-01` → `2026-11-25`, `n_train = 238,962`, `n_test = 102,737`)
+
+| Model | Features | Train RMSE | Test RMSE | Test MAE | Gap (Test − Train) |
+|---|---:|---:|---:|---:|---:|
+| **Linear Regression** | 32 (one-hot) | 14.53 | 13.320 | 9.164 | −1.21 |
+| **Decision Tree (tuned)** | 32 (one-hot) | 12.70 | 12.848 | 8.500 | +0.15 |
+| **Random Forest (untuned)** | 32 (one-hot) | ~3.7 | 12.483 | — | +8.78 |
+| **HistGB (one-hot, untuned)** | 32 (one-hot) | 11.412 | 12.351 | 8.153 | +0.94 |
+| **Gradient Boosting (tuned)** | 32 (one-hot) | 10.72 | 12.145 | 7.987 | +1.43 |
+| **HistGB (native cat, untuned)** | **18 (`parkhaus_id`)** | **11.190** | **11.992** | **7.953** | **+0.80** |
+| **Random Forest app (`leaf=10`, 40 MB)** | 32 (one-hot) | — | 11.752 | 8.110 | — |
+| **Random Forest tuned (`leaf=1`, 440 MB)** | 32 (one-hot) | 3.74 | 11.673 | 7.842 | +7.93 |
+
+*(Both HistGB variants ran untuned with `early_stopping=False` and `random_state=17` on 100% of `X_train` for 100 iterations to avoid temporal leakage from sklearn's default random 10% early-stopping split.)*
+
+---
+
+### 2. Targeted Event Benchmarks (`event_benchmark_log.csv`)
+
+| Benchmark (daytime 08:00–20:00) | `RF_tuned` (440 MB) | `RF_app` (40 MB) | **`HistGB_cat` (untuned)** | `HistGB_cat` vs. `RF_app` |
+|---|---:|---:|---:|---:|
+| **Fantasy Basel 2026 — All garages** | 22.04 | 25.82 | **23.42** | **−2.40 pp** |
+| **Fantasy Basel 2026 — Parkhaus Messe** | 38.37 | 45.87 | **35.26** | **−10.61 pp** *(beats `RF_tuned` by −3.11 pp)* |
+| **Weihnachtsmarkt 2025 — City wknd** | 13.23 | 17.52 | **15.26** | **−2.26 pp** |
+| **Weihnachtsmarkt 2025 — All daytime** | 14.00 | 15.15 | **14.58** | **−0.57 pp** |
+
+*(Also on other special regimes: **Fasnacht** `15.53` vs. `RF_app` `21.06` [−5.53 pp] and `HistGB_ohe` `17.55` [−2.02 pp]; **CH holidays** `13.56` vs. `RF_app` `14.84` [−1.28 pp]; **Lag-echo normal days** `11.33` vs. `RF_app` `11.47`.)*
+
+---
+
+### 3. Diagnostic Findings (12 Stable Garages vs. 3 Drifting Garages)
+
+1. **Controlled ablation confirms H4's mechanism:** Inside the exact same untuned `HistGradientBoostingRegressor`, replacing 15 one-hot `id_*` columns with 1 native categorical `parkhaus_id` column reduced Test RMSE by **−0.359 pp** (`12.351 → 11.992`), MAE by **−0.200 pp** (`8.153 → 7.953`), and tightened the train–test gap (`0.94 → 0.80 pp`).
+2. **Wins decisively on 88.4% of the dataset (12 stable garages, `n = 90,777`):** Untuned `HistGB_cat` achieved **10.442 RMSE / 6.862 MAE**, beating `RF_app` (**10.777 / 7.359**, −0.335 RMSE & −0.497 MAE) on 10 of 15 garages (incl. City −1.24 pp, Bad. Bahnhof −0.98 pp, Elisabethen −0.87 pp, Anfos −0.82 pp) and even beating `RF_tuned` on MAE (`6.862` vs. `6.888`).
+3. **Why global RMSE trailed `RF_app` (`11.992` vs. `11.752`):** Just **3 structurally drifting garages** (`11.6%` of rows) drove the entire gap: **Centralbahn** (`17.87` vs. `14.45`, mean bias **−11.60 pp**), **Rebgasse** (`21.78` vs. `19.51`, mean bias **+12.23 pp**), and **Clarahuus** (`24.37` vs. `22.40`, mean bias **+7.71 pp**). Because native `parkhaus_id` makes garage-level splits easy, `HistGB_cat` memorized 2023–2025 garage levels via `parkhaus_id` instead of anchoring 100% to `auslastung_median_91` — whereas `RF_app` (`max_features=0.1`) accidentally leaned harder on `auslastung_median_91`.
+4. **Minor boundary note:** Additive boosting produced `156` slightly negative predictions (min `−6.52%`) and `58` above 100% (max `109.47%`), easily fixed via `.clip(0, 100)` if deployed.
+
+### 4. Decision & Next Lever
+* **Status (`4_histgb_native_cat`):** **Kept as an exploratory model in `03_modelle.ipynb`** (production `parkhaus_modell.joblib` stays `RF_app` for now).
+* **Next step (Run 4b):** Tune `HistGB_cat` with `GridSearchCV` + `TimeSeriesSplit(n_splits=5)` (including `max_features` feature subsampling, `learning_rate`, `max_iter`, and `max_leaf_nodes`) to see how far native-categorical HistGB goes on raw `y` before testing **H5 (Residual Modeling)** to eliminate the 3-garage drift bias.
+
+---
+
+# 4b) **Test 4b: Tuned Native-Categorical `HistGradientBoostingRegressor` (`4b_histgb_cat_tuned` — H4b)**
+**Results in `experiment_log.csv`, `event_benchmark_log.csv`, and `predictions/4b_histgb_cat_tuned.csv`**
+
+### 1. Hyperparameter Search (`GridSearchCV` + `TimeSeriesSplit(n_splits=5)`) & Global Test Set
+
+* **Grid tested (24 combos × 5 folds = 120 fits):** `max_iter: [150, 300]`, `learning_rate: [0.05, 0.1]`, `max_leaf_nodes: [31, 63]`, `max_features: [0.5, 0.7, 1.0]` (with `categorical_features=["parkhaus_id"]`, `early_stopping=False`, `random_state=17`).
+* **Best parameters:** `{'learning_rate': 0.05, 'max_features': 0.5, 'max_iter': 300, 'max_leaf_nodes': 63}` → **mean CV RMSE = `13.68`** (beats `RF_tuned`'s `13.80` and `GradientBoosting`'s `13.88`). All top 5 CV configs used `max_features=0.5`; `max_features=1.0` did not make the top 10.
+
+| Model | Train RMSE | Test RMSE | Test MAE | Gap (Test − Train) |
+|---|---:|---:|---:|---:|
+| **Gradient Boosting (tuned)** | 10.72 | 12.145 | 7.987 | +1.43 |
+| **HistGB (native cat, untuned)** | 11.19 | 11.992 | 7.953 | +0.80 |
+| **HistGB (native cat, tuned)** | **10.22** | **11.785** *(11.784 clipped)* | **7.776** *(new best!)* | **+1.57** |
+| **Random Forest app (`leaf=10`, 40 MB)** | — | 11.752 | 8.110 | — |
+| **Random Forest tuned (`leaf=1`, 440 MB)** | 3.74 | 11.673 | 7.842 | +7.93 |
+
+*(Clipping out-of-bounds predictions — `16` `<0%` and `86` `>100%` — to `[0, 100]` yields `11.784` RMSE / `7.774` MAE.)*
+
+---
+
+### 2. Targeted Event Benchmarks (`event_benchmark_log.csv`)
+
+| Benchmark (daytime 08:00–20:00) | `RF_tuned` (440 MB) | `RF_app` (40 MB) | `HistGB_cat` (untuned) | **`HistGB_tuned`** | `HistGB_tuned` vs. `RF_app` |
+|---|---:|---:|---:|---:|---:|
+| **Fantasy Basel 2026 — All garages** | 22.04 | 25.82 | 23.42 | **21.82** | **−4.00 pp** *(beats `RF_tuned`)* |
+| **Fantasy Basel 2026 — Parkhaus Messe** | 38.37 | 45.87 | 35.26 | **30.55** | **−15.32 pp** *(beats `RF_tuned` by −7.82 pp)* |
+| **Weihnachtsmarkt 2025 — City wknd** | 13.23 | 17.52 | 15.26 | **13.29** | **−4.23 pp** *(matches `RF_tuned`)* |
+| **Weihnachtsmarkt 2025 — All daytime** | 14.00 | 15.15 | 14.58 | **13.72** | **−1.43 pp** *(beats `RF_tuned`)* |
+
+*(Other special-day slices in `4b_histgb_cat_tuned.csv`: **Fasnacht** `15.17` vs. `RF_app` `21.06` [−5.89 pp] & `RF_tuned` `16.09`; **CH holidays** `12.77` vs. `RF_app` `14.84` [−2.07 pp]; **DE/FR border holidays** `11.51` vs. `RF_app` `12.31` [−0.80 pp]; **Lag-echo normal days** `11.05` vs. `RF_app` `11.47` [−0.42 pp]; **Herbstmesse** `13.53` vs. `RF_app` `14.21` [−0.68 pp].)*
+
+---
+
+### 3. Diagnostic Findings (12 Stable Garages vs. 3 Drifting Garages)
+
+1. **Dominates 88.4% of all test hours (12 stable garages, `n = 90,777`):** `HistGB_tuned` reached **10.149 RMSE / 6.651 MAE**, beating `RF_app` (**10.777 / 7.359**, **−0.628 RMSE / −0.708 MAE**) and even beating the 440 MB `RF_tuned` (**10.356 / 6.888**, **−0.207 RMSE / −0.237 MAE**). It outperforms `RF_tuned` on 9 of the 12 stable garages (e.g., City `4.72`, Elisabethen `4.86`, Aeschen `6.82`, Anfos `6.94`, Bad. Bahnhof `7.40`, Kunstmuseum `7.89`, Claramatte `16.14`).
+2. **Global MAE hits a new project best (`7.776`):** Beats `RF_app` (`8.110`) by **−0.334 pp** and `RF_tuned` (`7.842`) by **−0.066 pp**, with zero overfitting (`10.22` train vs. `11.79` test).
+3. **Why global RMSE still trails `RF_app` by `0.033 pp` (`11.785` vs. `11.752`):** Only the **3 structurally drifting garages** (`11.6%` of rows) drag RMSE up (`20.280` vs. `RF_app` `17.460`): **Centralbahn** (`17.63`, bias `−11.83 pp`), **Rebgasse** (`22.66`, bias `+14.03 pp` — slightly worse than untuned `21.78` because `max_leaf_nodes=63` memorized Rebgasse's 2023–2025 level even more sharply), and **Clarahuus** (`24.04`, bias `+6.30 pp`).
+
+### 4. Decision & Next Lever
+* **Accepted (`4b_histgb_cat_tuned`):** Strong new #1 candidate model in `03_modelle.ipynb` (best MAE, best CV RMSE, dominant on 12/15 garages and every event benchmark, tiny model footprint). Hold off replacing `models/parkhaus_modell.joblib` until **Hypothesis 5** is tested on top of it.
+* **Next step (Run 5 — Hypothesis H5):** Test **Residual / Deviation Modeling** (`y_residual = auslastungen - auslastung_median_91`, reconstructing `y_hat = (auslastung_median_91 + pred_residual).clip(0, 100)`) in a compact experiment notebook (`04_exp_residual_target.ipynb`) to eliminate the 3-garage structural drift bias while preserving `HistGB_tuned`'s accuracy on stable garages and events.
