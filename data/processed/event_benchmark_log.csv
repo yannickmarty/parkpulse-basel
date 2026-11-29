@@ -1,4 +1,4 @@
 experiment,FB_all_rf,FB_all_app,FB_messe_rf,FB_messe_app,WM_city_wknd_rf,WM_city_wknd_app,WM_all_day_rf,WM_all_day_app
 1_frozen_filter,28.55,29.83,53.95,55.43,15.4,19.11,14.9,16.01
 2_added_events,22.81,26.83,39.98,46.76,13.47,17.24,14.88,15.54
-3_rolling_8week_median_91d_lag,22.04,25.82,38.37,45.87,13.23,17.52,14.0,15.15
+3_rolling_8week_median_91d_lag,22.55,25.8,38.7,45.26,13.55,17.95,14.01,15.34
