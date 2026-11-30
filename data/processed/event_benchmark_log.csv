@@ -6,3 +6,4 @@ experiment,FB_all_rf,FB_all_app,FB_messe_rf,FB_messe_app,WM_city_wknd_rf,WM_city
 4b_histgb_cat_tuned,22.04,25.82,38.37,45.87,13.23,17.52,14.0,15.15,21.82,30.55,13.29,13.72
 5a_residual_mean,,25.53,,47.6,,15.45,,15.13,21.35,32.99,13.46,13.8
 5b_residual_median_91,,29.01,,48.75,,15.1,,13.97,21.78,30.08,13.27,14.06
+5c_residual_median_91_no_lag,,30.15,,49.85,,15.05,,14.78,26.49,34.19,13.16,15.94

@@ -267,4 +267,45 @@
 
 ### 4. Decision & Next Lever
 * **Rejected (`5a_residual_mean`, `5b_residual_median_91`):** Keep raw `y` in `03_modelle.ipynb`; do not modify `app/app.py`.
-* **Next step (Run 5c — Controlled Ablation):** Test `5b` (`y_residual = auslastungen - auslastung_median_91`) **without `auslastung_median_91` in `X` / `X_cat`** to verify whether blocking the mathematical cancellation fixes Rebgasse/Centralbahn or hurts ceiling/floor saturation.
+* **Next step (Run 5c — Controlled Ablation):** Test `5b` (`y_residual = auslastungen - auslastung_median_91`) **without `auslastung_median_91` in `X` / `X_cat`** (while still using `auslastung_median_91` as the baseline) to verify whether blocking the mathematical cancellation fixes Rebgasse/Centralbahn or hurts ceiling/floor saturation.
+
+---
+
+# 5c) **Test 5c: Rolling-Median Residual *Without* `auslastung_median_91` in `X` (`5c_residual_median_91_no_lag` — REJECTED)**
+**Results in `experiment_log.csv`, `event_benchmark_log.csv`, and `predictions/5c_residual_median_91_no_lag.csv`** *(still uses `auslastung_median_91` as the subtracted/added baseline, only removed from input features `X` / `X_cat`: 31 / 17 cols)*
+
+### 1. Global Test Set (`2026-01-01` → `2026-11-25`, `n_train = 238,962`, `n_test = 102,737`)
+
+| Model & Target | Train RMSE | Test RMSE (clipped) | Test RMSE (unclipped) | Test MAE | Change vs. Raw `y` |
+|---|---:|---:|---:|---:|---:|
+| **`RF_app` (raw `y` — Control)** | 10.898 | **11.752** | 11.752 | 8.110 | baseline |
+| `RF_app` (`5b`, `med91` in `X`) | 10.783 | 12.112 | 12.115 | 7.903 | +0.360 pp (+3.06%) |
+| `RF_app` (`5c`, `med91` **only in baseline**, not `X`) | 11.660 | **13.159** | 13.296 | 8.478 | **+1.407 pp (+11.97% worse)** |
+| **`HistGB_tuned` (raw `y` — Control)** | **10.219** | **11.785** | 11.785 | **7.776** | baseline |
+| `HistGB_tuned` (`5b`, `med91` in `X`) | 10.215 | 11.864 | 11.866 | 7.780 | +0.079 pp (+0.68%) |
+| `HistGB_tuned` (`5c`, `med91` **only in baseline**, not `X`) | 11.611 | **13.564** | 13.984 | 8.690 | **+1.779 pp (+15.10% worse)** |
+
+---
+
+### 2. Targeted Event Benchmarks (`event_benchmark_log.csv`)
+
+| Benchmark (daytime 08:00–20:00) | `RF_app` raw | `RF_app` 5c | `HistGB` raw (`4b`) | `HistGB` 5b | `HistGB` 5c |
+|---|---:|---:|---:|---:|---:|
+| **Fantasy Basel 2026 — All** | 25.82 | 30.15 | 21.82 | 21.78 | **26.49** *(+4.67 pp worse)* |
+| **Fantasy Basel 2026 — Messe** | 45.87 | 49.85 | 30.55 | 30.08 | **34.19** *(+3.64 pp worse)* |
+| **Weihnachtsmarkt 2025 — City wknd** | 17.52 | 15.05 | 13.29 | 13.27 | 13.16 *(−0.13 pp)* |
+| **Weihnachtsmarkt 2025 — All day** | 15.15 | 14.78 | **13.72** | 14.06 | **15.94** *(+2.22 pp worse)* |
+
+*(Also degraded on **Fasnacht** `15.17 → 19.82` [+4.65 pp] and **CH holidays** `12.77 → 16.55` [+3.78 pp].)*
+
+---
+
+### 3. Three Mechanisms Confirmed by Diagnostics
+
+1. **Cancellation blocked on Rebgasse, but variance outweighed bias reduction:** Removing `auslastung_median_91` from `X_cat` slashed Rebgasse's mean bias from **`+13.41 pp` down to `+2.16 pp`** (`corr` with raw dropped `0.9709 → 0.7837`), yet Rebgasse RMSE still rose (`22.56 → 24.34`) due to higher hour-level variance.
+2. **Ceiling/floor saturation breakdown:** Clipping alone had to absorb `0.420 pp` of impossible `<0%` / `>100%` predictions (`13.984 → 13.564`). Slicing by starting baseline level confirms the cause: when `auslastung_median_91 >= 80%` (`n = 6,589`), `HistGB` RMSE jumped **+4.41 pp** (`12.52 → 16.93`; `RF_app` **+4.32 pp**, `13.04 → 17.36`), because blinded trees add event lifts on top of nearly full garages.
+3. **Loss of lag-overshoot protection:** On **Clarahuus** (`2026` real `63.3%`, `med91 = 76.6%`), `HistGB_5b` corrected the overshoot downward (`−8.05 pp` → `68.6%`), whereas `HistGB_5c` blindly added `+7.05 pp` → `83.7%` (**bias `+20.37 pp`, RMSE `32.92` [+8.88 pp worse]**). All 15 car parks worsened on `HistGB_5c` (12 stable garages: `10.149 → 11.473`).
+
+### 4. Final Decision on Hypothesis 5 (`5a` + `5b` + `5c`)
+* **Decisively Rejected:** Across all three variants, predicting **raw `auslastungen` directly with `auslastung_median_91` inside `X`** wins cleanly—allowing trees to balance baseline level, physical `[0%, 100%]` saturation, and event deviations on every hour.
+* **Next step:** Proceed with **raw `y`** (`4b_histgb_cat_tuned` remains our #1 candidate model) and test **Run 6** (dropping the train–serve-skewed traffic lags `verkehr_vor_91_tagen`, `lieferwagen_vor_91_tagen`) before finalizing the production model in `03_modelle.ipynb` and `app/app.py`.
