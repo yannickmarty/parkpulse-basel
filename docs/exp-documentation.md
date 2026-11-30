@@ -220,4 +220,51 @@
 
 ### 4. Decision & Next Lever
 * **Accepted (`4b_histgb_cat_tuned`):** Strong new #1 candidate model in `03_modelle.ipynb` (best MAE, best CV RMSE, dominant on 12/15 garages and every event benchmark, tiny model footprint). Hold off replacing `models/parkhaus_modell.joblib` until **Hypothesis 5** is tested on top of it.
-* **Next step (Run 5 — Hypothesis H5):** Test **Residual / Deviation Modeling** (`y_residual = auslastungen - auslastung_median_91`, reconstructing `y_hat = (auslastung_median_91 + pred_residual).clip(0, 100)`) in a compact experiment notebook (`04_exp_residual_target.ipynb`) to eliminate the 3-garage structural drift bias while preserving `HistGB_tuned`'s accuracy on stable garages and events.
+* **Next step (Run 5 — Hypothesis H5):** Test **Residual / Deviation Modeling** (static mean baseline `5a` vs. rolling median baseline `5b`) in a standalone experiment notebook (`04_modell_residual_target.ipynb`) to check whether predicting deviations eliminates the 3-garage structural drift bias.
+
+---
+
+# 5) **Test 5: Residual / Deviation Modeling (`5a_residual_mean` & `5b_residual_median_91` — REJECTED)**
+**Results in `experiment_log.csv`, `event_benchmark_log.csv`, `predictions/5a_residual_mean.csv`, and `predictions/5b_residual_median_91.csv`** *(tested in standalone notebook `04_modell_residual_target.ipynb`)*
+
+### 1. Global Test Set (`2026-01-01` → `2026-11-25`, `n_train = 238,962`, `n_test = 102,737`)
+
+| Model & Target | Train RMSE | Test RMSE | Test MAE | Gap (Test − Train) | Change vs. Raw `y` (RMSE) |
+|---|---:|---:|---:|---:|---:|
+| **Naive Static Mean Baseline** *(zero ML, train-only)* | — | 13.460 | 9.136 | — | — |
+| **Naive Rolling Median Baseline** *(zero ML, `auslastung_median_91`)* | — | 13.692 | 8.632 | — | — |
+| **`RF_app` (raw `y` — Control)** | 10.898 | **11.752** | 8.110 | +0.85 | baseline |
+| `RF_app` (`5a_residual_mean`) | 10.273 | 12.080 | 8.270 | +1.81 | +0.328 pp (+2.79% worse) |
+| `RF_app` (`5b_residual_median_91`) | 10.783 | 12.112 | **7.903** *(−0.207)* | +1.33 | +0.360 pp (+3.06% worse) |
+| **`HistGB_tuned` (raw `y` — Control)** | **10.219** | **11.785** | **7.776** | **+1.57** | baseline |
+| `HistGB_tuned` (`5a_residual_mean`) | 10.158 | 12.015 | 8.127 | +1.86 | +0.230 pp (+1.95% worse) |
+| `HistGB_tuned` (`5b_residual_median_91`) | 10.215 | 11.864 | 7.780 | +1.65 | +0.079 pp (+0.68% worse) |
+
+*(All residual predictions were reconstructed as `(baseline + pred_residual).clip(0, 100)`; clipping changed RMSE by `≤ 0.003 pp`. Both `static_table` and `wm_static_table` were computed strictly inside each training split so zero test data leaked.)*
+
+---
+
+### 2. Targeted Event Benchmarks (`event_benchmark_log.csv`)
+
+| Benchmark (daytime 08:00–20:00) | `RF_app` raw | `RF_app` 5a | `RF_app` 5b | `HistGB` raw (`4b`) | `HistGB` 5a | `HistGB` 5b |
+|---|---:|---:|---:|---:|---:|---:|
+| **Fantasy Basel 2026 — All** | 25.82 | 25.53 | 29.01 | 21.82 | **21.35** | 21.78 |
+| **Fantasy Basel 2026 — Messe** | 45.87 | 47.60 | 48.75 | 30.55 | 32.99 | **30.08** |
+| **Weihnachtsmarkt 2025 — City wknd** | 17.52 | 15.45 | 15.10 | 13.29 | 13.46 | **13.27** |
+| **Weihnachtsmarkt 2025 — All day** | 15.15 | 15.13 | 13.97 | **13.72** | 13.80 | 14.06 |
+
+---
+
+### 3. Why Hypothesis 5 Failed (Two Core Diagnostic Findings)
+
+1. **Mathematical Cancellation ("Undo Effect") when `auslastung_median_91` remains inside `X`:**
+   * `HistGB_raw` and `HistGB_5b` predictions were **97–99.9% correlated** (City `r = 0.9988`, Centralbahn `r = 0.9796`, Rebgasse `r = 0.9709`). Because Gradient Boosting already fits residuals sequentially *and* `auslastung_median_91` was still an input feature in `X_cat`, the model learned $\hat{r}(x) \approx \mathbb{E}[y \mid x] - b$, mathematically cancelling $b$ when reconstructed!
+   * Example (**Parkhaus Rebgasse**): `auslastung_median_91` already tracked 2026 reality accurately (`23.0%` vs. `25.5%` real), yet `HistGB_5b` predicted a mean residual of **`+15.86 pp`** to pull it right back up to `38.9%` (matching `HistGB_raw`'s `39.5%`).
+2. **True Structural Root Cause — Multi-Year Regime Reversals on 3 Garages:**
+   * **Centralbahn** only exists in 2025 training during a downward slide (`27.5%` real vs. `33.1%` lag → `−5.6 pp` mean residual); in 2026 it reversed upward (`33.8%` real vs. `27.5%` lag), so every model subtracted `−5.7 pp` in the wrong direction (`21.8%` vs. `33.8%`).
+   * **Rebgasse** swung `31.5% → 39.9% → 31.9% → 25.5%` across 2023–2026; **Clarahuus** swung `43.2% → 67.4% → 67.0% → 63.3%` with `med91 = 76.6%` in 2026 (overshooting reality and driving `+1.27 pp` on `HistGB_5b` and `+3.81 pp` on `RF_app_5b`).
+   * On `RF_app`, `5b` improved MAE (`8.110 → 7.903`) and 10 of 15 garages, but forcing a hard `1.0 × med91` anchor caused large squared-error spikes on Clarahuus (`+3.81 pp`), Centralbahn (`+2.08 pp`), and Fantasy Basel (`25.82 → 29.01`).
+
+### 4. Decision & Next Lever
+* **Rejected (`5a_residual_mean`, `5b_residual_median_91`):** Keep raw `y` in `03_modelle.ipynb`; do not modify `app/app.py`.
+* **Next step (Run 5c — Controlled Ablation):** Test `5b` (`y_residual = auslastungen - auslastung_median_91`) **without `auslastung_median_91` in `X` / `X_cat`** to verify whether blocking the mathematical cancellation fixes Rebgasse/Centralbahn or hurts ceiling/floor saturation.
