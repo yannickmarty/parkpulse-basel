@@ -221,3 +221,8 @@ __marimo__/
 data/raw/
 data/processed/predictions/
 .DS_Store
+
+# Isolated PoC experiments (never merge into main)
+Jupyter_Notebooks/poc_*.ipynb
+data/processed/poc_*.csv
+data/processed/poc_predictions/
