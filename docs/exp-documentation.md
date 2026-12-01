@@ -309,3 +309,56 @@
 ### 4. Final Decision on Hypothesis 5 (`5a` + `5b` + `5c`)
 * **Decisively Rejected:** Across all three variants, predicting **raw `auslastungen` directly with `auslastung_median_91` inside `X`** wins cleanly—allowing trees to balance baseline level, physical `[0%, 100%]` saturation, and event deviations on every hour.
 * **Next step:** Proceed with **raw `y`** (`4b_histgb_cat_tuned` remains our #1 candidate model) and test **Run 6** (dropping the train–serve-skewed traffic lags `verkehr_vor_91_tagen`, `lieferwagen_vor_91_tagen`) before finalizing the production model in `03_modelle.ipynb` and `app/app.py`.
+
+---
+
+# 6) **Test 6: Drop Traffic Lags & 2-Tier Multi-Horizon `HistGB_tuned` (`6_2tier_histgb_no_traffic` — ACCEPTED & PROMOTED)**
+**Results in `experiment_log.csv`, `event_benchmark_log.csv`, and `predictions/6_2tier_histgb_no_traffic.csv`** *(isolated PoC ablations Runs 6, 7 & 8 archived on local git branch `archive/poc-runs-6-7-8`)*
+
+### 1. Before vs. After — Global Test Set (`2026-01-01` → `2026-11-25`, `n_train = 238,962`, `n_test = 102,737`)
+
+| Model & Horizon | Features | Train RMSE | Test RMSE | Test MAE | 12 Stable / 3 Drifting RMSE |
+|---|---:|---:|---:|---:|---:|
+| *Prev. `RF_app` (`3_rolling...`, 91d, w/ traffic)* | *32 (one-hot)* | *10.90* | *11.752* | *8.110* | *10.777 / 17.460* |
+| *Prev. `HistGB_tuned` (`4b`, 91d, w/ traffic, `iter=300`)* | *18 (native cat)* | *10.22* | *11.785* | *7.776* | *10.149 / 20.280* |
+| **Linear Regression** *(91d, no traffic)* | 30 (one-hot) | 14.66 | 13.329 | 9.067 | — |
+| **Decision Tree tuned** *(91d, no traffic)* | 30 (one-hot) | 12.36 | 12.859 | 8.460 | — |
+| **Gradient Boosting tuned** *(91d, no traffic)* | 30 (one-hot) | 10.79 | 12.186 | 7.970 | — |
+| **Random Forest tuned** *(91d, `leaf=10, mf=0.3`)* | 30 (one-hot) | 9.68 | 11.713 | 7.750 | — |
+| **Random Forest app** *(91d, `leaf=10, mf=0.1`)* | 30 (one-hot) | — | 11.718 | 8.012 | 10.675 / 17.735 |
+| **`HistGB_tuned` Long (`8–91d`, `auslastung_median_91`)** | **16 (native cat)** | **10.90** | **11.779** *(beats `4b`!)* | **7.792** | **10.305 / 19.642** |
+| **`HistGB_tuned` Short (`1–7d`, `auslastung_median_7`)** | **16 (native cat)** | **10.44** | **10.998** *(new best!)* | **7.030** *(new best!)* | **9.832 / 17.474** |
+
+*(On the clean 16-feature set, 5-fold `TimeSeriesSplit` `GridSearchCV` selected `{'learning_rate': 0.05, 'max_features': 0.5, 'max_iter': 150, 'max_leaf_nodes': 63}` with mean CV RMSE `13.68`, beating `RF_tuned`'s `13.94` and cutting the train–test gap to `+0.88 pp`.)*
+
+---
+
+### 2. Targeted Event Benchmarks (`event_benchmark_log.csv`)
+
+| Benchmark (daytime 08:00–20:00) | `RF_app` (`6_no_traffic`) | `RF_tuned` (`6_no_traffic`) | `HistGB` (`4b`, w/ traffic) | **`HistGB` Long (`8–91d`)** | **`HistGB` Short (`1–7d`)** |
+|---|---:|---:|---:|---:|---:|
+| **Fantasy Basel 2026 — All garages** | 26.66 | 25.11 | 21.82 | 22.22 | **21.33** *(new best)* |
+| **Fantasy Basel 2026 — Parkhaus Messe** | 46.93 | 42.12 | **30.55** | 31.88 | 41.58 |
+| **Weihnachtsmarkt 2025 — City wknd** | 17.97 | 15.33 | 13.29 | 14.16 | **12.99** *(new best)* |
+| **Weihnachtsmarkt 2025 — All daytime** | 15.05 | 14.22 | 13.72 | 14.15 | **12.87** *(new best)* |
+
+*(Note on `max_iter = 150` vs. `300`: choosing `150` strictly via CV improved global RMSE on both horizons — `11.779` long and `10.998` short — and cut 3-garage drift by `−0.6` to `−0.8 pp`, with a mild expected trade-off of slightly more conservative 3-day Fantasy Basel Messe spikes compared to `300` trees while still decisively beating Random Forest.)*
+
+---
+
+### 3. Evidence Chain from Isolated PoCs (`archive/poc-runs-6-7-8`)
+
+1. **Serving-Skew Audit (PoC 6a) proved 91-day traffic lags were pure noise:** Replacing real 2026 traffic counts with `app/app.py`'s static `(wochentag, uhrzeit)` average (`verkehr_typisch`) on the *already trained* Control models actually *improved* test RMSE (`RF_app`: `11.752 → 11.740`; `HistGB`: `11.785 → 11.779`). Dropping `verkehr_vor_91_tagen` & `lieferwagen_vor_91_tagen` from modeling eliminates train–serve skew completely while keeping the columns in `parkhaus_stunden.csv` so `02_explorativ.ipynb` stays intact.
+2. **Short-Horizon Lag Ablation (PoC 6b/6c & PoC 7) identified the optimal 2-tier design:**
+   * Adding an older `147..196d` lag (`6b`) hurt drifting garages and peak events → **rejected**.
+   * Swapping to a single 8-week short-horizon rolling median **`auslastung_median_7`** (`7..56d` prior, causal fallback to `auslastung_median_91`) beat dual-lag (`med_14 + med_91`) on `HistGB`, beat 4-week windows (`7b`/`7d`, which suffered Herbstmesse → Weihnachtsmarkt lag-echo of `+1.5` to `+2.5 pp`), and broke below **`11.0` global RMSE (`10.998` RMSE / `7.030` MAE)** while slashing 3-garage drift by **`−2.17 pp` (`19.642 → 17.474`)**.
+3. **Exponential Recency Sample Weighting (PoC 8) was rejected:** Monotonically worsened `RF_app` (`+0.03` to `+0.19 pp`), yielded only negligible `HistGB` gains (`−0.02` to `−0.04 pp` at 1–2 yr half-lives — 20× smaller than `auslastung_median_7`), and overfit winter seasonality at `hl = 180d`.
+
+### 4. Production Promotion (`01_daten.ipynb` → `03_modelle.ipynb` → `app/app.py`)
+* **Promoted & Deployed:**
+  * `01_daten.ipynb`: Refactored rolling-median logic into reusable `rolling_median_lag()` and added `auslastung_median_7` (`7..56d`, causal fallback to `auslastung_median_91` before `dropna()` → exact `341,699 × 26` CSV).
+  * `03_modelle.ipynb`: Excluded traffic lags from `merkmale`, added 2-tier short-horizon evaluation right after Error Analysis, and exported two tiny `HistGB_tuned` models retrained on 100% of data:
+    * **`models/parkhaus_modell_lang.joblib`** (`0.51 MB`, days `8–91`)
+    * **`models/parkhaus_modell_kurz.joblib`** (`0.51 MB`, days `1–7`)
+    *(Combined footprint `1.02 MB` — nearly **40× smaller** than the old `39.68 MB` Random Forest!)*
+  * `app/app.py`: Removed `verkehr_typisch` and the `id_*` one-hot loop, computes both rolling medians from the **exact same single API call** (`100014`, naturally fault-tolerant to 1–7 day API publication delays), routes `datum < heute + 7d` to `modell_kurz` and `datum >= heute + 7d` to `modell_lang`, and clips predictions to `[0, 100]`.
