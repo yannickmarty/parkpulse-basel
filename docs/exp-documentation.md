@@ -362,3 +362,57 @@
     * **`models/parkhaus_modell_kurz.joblib`** (`0.51 MB`, days `1–7`)
     *(Combined footprint `1.02 MB` — nearly **40× smaller** than the old `39.68 MB` Random Forest!)*
   * `app/app.py`: Removed `verkehr_typisch` and the `id_*` one-hot loop, computes both rolling medians from the **exact same single API call** (`100014`, naturally fault-tolerant to 1–7 day API publication delays), routes `datum < heute + 7d` to `modell_kurz` and `datum >= heute + 7d` to `modell_lang`, and clips predictions to `[0, 100]`.
+
+---
+
+# 7) **Test 7: 12-Week Median (`7a` — REJECTED) & New Features `grosse_messe` + `heiligabend` (`7b` — ACCEPTED)**
+**Results in `03_modelle.ipynb` (final run on branch `Corrections-Yannick`).** *(The row `7_median12_messe_heiligabend` in `experiment_log.csv` is the full run of the 12-week variant `7a`. The logging cells were removed from `03_modelle.ipynb` afterwards, so later runs are documented here only.)*
+
+### 1. Hypotheses
+* **7a:** A median of **12 weeks** (`91..168d` for the long horizon, `7..84d` for the short horizon) covers the same time span as our forecast (3 months) and is more robust against single special days than 8 weeks.
+* **7b:** The residual analysis in `02_explorativ.ipynb` (section 8) showed that **12 of the 15 fullest days** were the big trade fairs **Swissbau** (January, even years) and **Igeho** (November, odd years): almost all car parks are `+10` to `+13.5 pp` fuller than normal. **Christmas Eve** was clearly emptier (about `−11 pp`). New features: `grosse_messe` (dates entered by hand in `01_daten.ipynb`, same list in `app/app.py`) and `heiligabend` (24 December).
+
+### 2. Controlled comparison (same data, same test period 2026, untuned `HistGB` native cat)
+
+| Median window | Features | Long (`median_91`) Test RMSE | Short (`median_7`) Test RMSE |
+|---|---|---:|---:|
+| **8 weeks** | without new features | 12.756 | 11.476 |
+| **8 weeks** | **with `grosse_messe` + `heiligabend`** | **12.726** | **11.216** |
+| 12 weeks | without new features | 13.204 | 11.448 |
+| 12 weeks | with `grosse_messe` + `heiligabend` | 12.936 | 11.536 |
+
+*(Medians recomputed from the saved `parkhaus_stunden.csv` with the same `rolling_median_lag()` logic. Because the first 91 days of 2023 are not in the saved table, the medians of spring 2023 are slightly different; the 2026 test period is identical for all four variants.)*
+
+The full notebook runs confirm it. With the same code for Linear Regression, Decision Tree and Random Forest, 8 weeks is better than 12 weeks on all three: LinReg `14.035 → 13.759`, Decision Tree tuned `13.494 → 13.368`, Random Forest tuned `12.486 → 12.165`.
+
+**Why 12 weeks is worse:** the oldest values are up to 5½ months old and often from another season (e.g. summer values for a forecast in December). This matches PoC 6b (an older `147..196d` lag also hurt).
+
+### 3. Final results with 8 weeks + new features (`n_train = 287,766`, `n_test = 103,034`, `2026-01-01` → `2026-11-08`)
+
+| Model | CV RMSE | Train RMSE | Test RMSE | Test MAE |
+|---|---:|---:|---:|---:|
+| Linear Regression | — | 14.92 | 13.76 | 9.39 |
+| Decision Tree tuned (`max_depth=15`, `leaf=50`) | 15.41 | 11.82 | 13.37 | 8.88 |
+| Random Forest tuned (`mf=0.3`, `leaf=10`) | 14.19 | 9.70 | 12.17 | 8.08 |
+| Gradient Boosting tuned (`lr=0.05`, `300` trees, `depth=7`) | 14.11 | 10.46 | 12.54 | 8.21 |
+| **`HistGB` tuned Long (`8–91d`)** (`lr=0.025`, `iter=300`, `leaves=127`, `mf=0.3`) | **13.82** | 10.42 | **12.03** | **7.97** |
+| **`HistGB` tuned Short (`1–7d`)** | — | 9.92 | **11.07** | **7.14** |
+
+| Horizon | 12 stable garages RMSE | 3 drifting garages RMSE |
+|---|---:|---:|
+| Long (`8–91d`) | 10.06 | 20.01 |
+| Short (`1–7d`) | 9.64 | 17.21 |
+
+**Grid search edges:** in the first `HistGB` grid all four best values were at the edge. A second round (`lr` 0.0125/0.025, `iter` 300/600, `leaves` 127/255, `mf` 0.2/0.3) selected the same combination again (CV RMSE `13.814`), so it is now inside the tested range. For Gradient Boosting, `300` trees was at the edge; `400` trees was slightly worse (CV RMSE `14.122` vs. `14.106`).
+
+### 4. Why the global RMSE is higher than in Test 6 (not a regression)
+The numbers are **not directly comparable** with Test 6 (`11.779` long / `10.998` short):
+* `01_daten.ipynb` no longer drops rows without the single-day value `auslastung_vor_91_tagen` (the column was removed). The table grew from `341,699` to `390,800` rows.
+* Many of the new rows belong to the difficult car parks: test hours of **Rebgasse** `3,369 → 4,544` and **Clarahuus** `1,904 → 3,620`. These car parks have the highest errors, so the global RMSE goes up.
+* On the **12 stable garages**, both models are even slightly better than in Test 6: long `10.31 → 10.06`, short `9.83 → 9.64`.
+
+### 5. Decision
+* **7a rejected:** we keep the **8-week** median.
+* **7b accepted:** `grosse_messe` and `heiligabend` are now features in `01_daten.ipynb`, `03_modelle.ipynb` and `app/app.py`.
+* The models are bigger now (`~2.0 MB` each instead of `0.51 MB`) because the tuned trees have up to 127 leaves, which is still far below GitHub's limit.
+* **To maintain:** the dates of `grosse_messe` must be added by hand when new fairs are announced (Igeho 2027 is not yet confirmed by igeho.ch), in both `01_daten.ipynb` and `app/app.py`.

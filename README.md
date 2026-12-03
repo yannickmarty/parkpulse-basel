@@ -1,22 +1,31 @@
-# parkpulse-basel
-Group project Business Analytics 
 # ParkPulse Basel
 
-Planning tool for parking garage operators in Basel. Predicts the hourly
-occupancy of a garage for a chosen day and derives staff, tariff, revenue,
-tradespeople quota, maintenance window and redirection.
+Group project Business Analytics & Data Science Applications, HSG (Group 10)
 
-Group 10 – Business Analytics & Data Science Applications, HSG
+Planning tool for the car parks of the city of Basel. The app predicts the hourly occupancy of every car park for the next 91 days. From this forecast it derives the staff planning, the expected revenue, free spaces that can be reserved for tradespeople and suppliers, time windows for maintenance and the redirection of traffic to another car park. It also shows the live occupancy.
 
 ## Setup
 1. Clone the repository
 2. `python3 -m venv .venv` and `source .venv/bin/activate`
 3. `pip install -r requirements.txt`
 
+## How to run
+1. Run the notebooks in this order:
+   1. `01_daten.ipynb` – downloads the raw data into `data/raw/` (not on GitHub) and saves the final table `data/processed/parkhaus_stunden.csv`
+   2. `02_explorativ.ipynb` – plots and analysis of the data
+   3. `03_modelle.ipynb` – trains and compares the models and saves the final models in `models/`
+2. Start the app from the project folder: `streamlit run app/app.py`
+
 ## Structure
-- `Jupyter_Notebooks/` – data preparation and models
-- `data/` – raw data (not on GitHub, downloaded by `01_daten.ipynb`)
+- `Jupyter_Notebooks/` – data preparation (01), exploration (02) and models (03)
+- `data/raw/` – raw data (not on GitHub, downloaded by `01_daten.ipynb`)
+- `data/processed/` – final table for the models and the logs of our experiments
+- `models/` – the two final HistGradientBoosting models: `parkhaus_modell_kurz.joblib` (1 to 7 days ahead) and `parkhaus_modell_lang.joblib` (8 to 91 days ahead)
 - `app/` – Streamlit app
+- `docs/` – `exp-documentation.md` (all our experiments and results) and `feature-lookup.md` (all features of the models)
 
 ## Data
-Open data from Kanton Basel-Stadt (data.bs.ch) and MeteoSwiss.
+- Open data of the canton Basel-Stadt (data.bs.ch): occupancy of the car parks (100014, history and 100088, live), locations of the car parks (100044), school holidays (100397) and traffic counts (only in the appendix of `01_daten.ipynb`, not used in the model)
+- MeteoSwiss: hourly weather of the station Basel-Binningen
+- open-meteo.com: weather forecast in the app
+- Python package `holidays`: public holidays of Basel-Stadt, Baden-Württemberg and France

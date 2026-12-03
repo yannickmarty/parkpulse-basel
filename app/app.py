@@ -74,7 +74,7 @@ def daten_laden():
 
 @st.cache_resource
 def modelle_laden():
-    # Both tuned HistGradientBoosting models saved at the end of notebook 03 (~0.5 MB each):
+    # Both tuned HistGradientBoosting models saved at the end of notebook 03 (~2 MB each):
     # - modell_kurz: short-horizon forecasts (next 7 days, uses auslastung_median_7)
     # - modell_lang: long-horizon forecasts (days 8–91, uses auslastung_median_91)
     modell_kurz = joblib.load("models/parkhaus_modell_kurz.joblib")
@@ -290,6 +290,32 @@ def fantasy_basel_tage(jahre):
     return tage
 
 
+def grosse_messe_tage():
+    # Big trade fairs Swissbau (January, even years) and Igeho (November, odd years), same list as in notebook 01.
+    # There is no fixed rule for the dates, so we enter them by hand.
+    # Important: when new dates are published, add them here AND in notebook 01.
+    messen = [
+        ("2023-11-18", "2023-11-22"),   # Igeho 2023
+        ("2024-01-16", "2024-01-19"),   # Swissbau 2024
+        ("2025-11-15", "2025-11-19"),   # Igeho 2025
+        ("2026-01-20", "2026-01-23"),   # Swissbau 2026
+        ("2027-11-13", "2027-11-17"),   # Igeho 2027 (from messen.de, not confirmed by igeho.ch yet)
+        ("2028-01-18", "2028-01-21"),   # Swissbau 2028
+    ]
+    tage = []
+    for start, ende in messen:
+        tage.extend(pd.date_range(start, ende).date)
+    return tage
+
+
+def heiligabend_tage(jahre):
+    # Christmas Eve: always 24 December (not a public holiday, so the holidays package doesn't know it)
+    tage = []
+    for jahr in jahre:
+        tage.append(dt.date(jahr, 12, 24))
+    return tage
+
+
 # ----------------------------------------------------------------------------------
 # 5. The forecast and helper functions
 # ----------------------------------------------------------------------------------
@@ -321,6 +347,8 @@ def prognose_berechnen(heute):
     tabelle["fasnacht"] = tabelle["datum"].isin(fasnacht_tage(jahre))
     tabelle["weihnachtsmarkt"] = tabelle["datum"].isin(weihnachtsmarkt_tage(jahre))
     tabelle["fantasy_basel"] = tabelle["datum"].isin(fantasy_basel_tage(jahre))
+    tabelle["grosse_messe"] = tabelle["datum"].isin(grosse_messe_tage())
+    tabelle["heiligabend"] = tabelle["datum"].isin(heiligabend_tage(jahre))
 
     # 5.4 Weather: forecast for the next 16 days, after that the typical weather
     tabelle = pd.merge(tabelle, wetter_prognose_laden(), on=["datum", "uhrzeit"], how="left")
@@ -421,6 +449,10 @@ def besondere_tage_text(zeile):
         merkmale.append("Weihnachtsmarkt")
     if zeile["fantasy_basel"]:
         merkmale.append("Fantasy Basel")
+    if zeile["grosse_messe"]:
+        merkmale.append("Big trade fair (Swissbau / Igeho)")
+    if zeile["heiligabend"]:
+        merkmale.append("Christmas Eve")
     return ", ".join(merkmale)
 
 
@@ -554,9 +586,9 @@ with tab_tag:
 
     # Show clearly whether the chosen date uses the 1–7d short-horizon or 8–91d long-horizon model
     if datum < heute + dt.timedelta(days=KURZ_HORIZONT_TAGE):
-        st.caption("Active model: Short-horizon HistGB (days 1–7, 8-week 7-day rolling baseline · ~7.0 pp avg. error).")
+        st.caption("Active model: Short-horizon HistGB (days 1–7, 8-week 7-day rolling baseline · ~7.1 pp avg. error).")
     else:
-        st.caption("Active model: Long-horizon HistGB (days 8–91, 8-week 91-day rolling baseline · ~7.8 pp avg. error).")
+        st.caption("Active model: Long-horizon HistGB (days 8–91, 8-week 91-day rolling baseline · ~8.0 pp avg. error).")
 
     zeige_sensor_hinweis(titel)
 
@@ -882,7 +914,7 @@ with tab_events:
     # Upcoming special days in the next 91 days for the selected car park
     ph_events = prognose[prognose["title"] == titel].copy()
     event_spalten = ["feiertag_ch", "feiertag_de", "feiertag_fr", "schulfrei",
-                     "herbstmesse", "fasnacht", "weihnachtsmarkt", "fantasy_basel"]
+                     "herbstmesse", "fasnacht", "weihnachtsmarkt", "fantasy_basel", "grosse_messe", "heiligabend"]
     sondertage = ph_events[ph_events[event_spalten].any(axis=1)]
 
     if len(sondertage) == 0:
