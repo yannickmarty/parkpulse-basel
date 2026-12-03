@@ -490,3 +490,59 @@
 ### 4. Pipeline Synchronization Status
 * **Completed:** `01_daten.ipynb` (`406,624 × 26`), `03_modelle.ipynb` (retrained & exported `models/parkhaus_modell_lang.joblib` & `models/parkhaus_modell_kurz.joblib` at **`0.51 MB` each**, `1.02 MB` total), `experiment_log.csv`, `event_benchmark_log.csv`, `predictions/8_centralbahn_rename_fix.csv`, `docs/exp-documentation.md`, and `docs/feature-lookup.md`.
 * **Live App Parity (`app/app.py`):** **No code change required** — Basel API `100014` only queries the trailing ~140 days, where only `baselparkhauscentralbahn` exists.
+
+---
+
+# 9) **Test 9: Day-Level Capacity Scale-Shift Filter (`9_daylevel_capacity_filter` — ACCEPTED)**
+**Results in `experiment_log.csv`, `event_benchmark_log.csv`, and `predictions/9_daylevel_capacity_filter.csv`** *(validated across 3 threshold variants in isolated PoC `poc_daylevel_cell54.ipynb` v2 before promoting Option B: `>= 3h/day > 1.15× total` + existing `1.10×` hour cap in `01_daten.ipynb` Cell 55)*
+
+### 1. Before vs. After — Global Test Set (`2026-01-01` → `2026-11-25`, `n_train: 299,160 → 292,590` [`−6,570`], `n_test: 107,464 → 106,277` [`−1,187`])
+
+| Model & Horizon | Features | Run 8 RMSE / MAE | Run 9 RMSE / MAE | Full-Test Δ (RMSE / MAE) | Strict Common Δ (`n = 106,277`) | Run 9 Train RMSE (Gap) | 12 Stable / 3 Drifting RMSE |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **Linear Regression** *(91d)* | 33 | 13.428 / 9.145 | **13.373 / 9.050** | −0.055 / −0.095 | — | 14.98 (−1.60) | — |
+| **Decision Tree tuned** *(91d)* | 33 | 13.347 / 8.935 | **12.962 / 8.612** | **−0.385 / −0.323** | — | 11.83 (+1.14) | — |
+| **Random Forest tuned** *(91d)* | 33 | 11.676 / 7.764 | 11.758 / 7.825 | +0.082 / +0.061 | +0.126 / +0.105 | 3.43 (+8.33) | — |
+| **Random Forest app** *(91d, `leaf=10`)* | 33 | 11.701 / 8.079 | **11.660 / 8.075** | −0.041 / −0.004 | +0.010 / +0.047 | — | — |
+| **Gradient Boosting tuned** *(91d)* | 33 | 11.670 / 7.728 | **11.574** / 7.733 | **−0.096** / +0.005 | **−0.033** / +0.056 | 10.71 (+0.86) | — |
+| **HistGB (one-hot, untuned)** *(91d)* | 33 | 11.916 / 8.008 | 11.926 / 8.058 | +0.010 / +0.050 | — | 11.40 (+0.53) | — |
+| **HistGB (native cat, untuned)** *(91d)* | 19 | 11.665 / 7.811 | 11.731 / 7.880 | +0.066 / +0.069 | +0.163 / +0.144 | 11.15 (+0.58) | — |
+| **`HistGB_tuned` Long (`8–91d`)** | **19** | 11.480 / 7.668 | **11.406 / 7.599** *(11.405 clipped)* | **−0.074 / −0.069** *(new best!)* | +0.020 / +0.008 | 10.11 (+1.30) | **9.552** *(−0.330, best!)* / 19.413* |
+| **`HistGB_tuned` Short (`1–7d`)** | **19** | 10.534 / 6.836 | **10.276 / 6.700** | **−0.258 / −0.136** *(new best!)* | **−0.151 / −0.070** | — | **9.095** *(−0.309, best!)* / 15.839* |
+
+*(5-fold `TimeSeriesSplit` `GridSearchCV` upgraded `HistGB_tuned` from `max_iter = 150, max_features = 0.5` in Run 8 to **`{'learning_rate': 0.05, 'max_features': 0.7, 'max_iter': 300, 'max_leaf_nodes': 63}`** once Centralbahn's noisy `May–Oct 2025` scale-shift block was cleaned, restoring model capacity cleanly with a healthy `+1.30 pp` Long train–test gap. \*Note on `3 Drifting` (`Clarahuus`, `Rebgasse`, `Centralbahn`): Centralbahn improved strongly on Short (`10.57 → 9.88`), but removing `1,034` Centralbahn test rows shifted the 3-garage bucket's relative row share toward higher-error `Clarahuus (23.1)` & `Rebgasse (14.9)` — a classic Simpson's paradox weight shift.)*
+
+---
+
+### 2. Targeted Event Benchmarks — All-Time Best Sweep (`event_benchmark_log.csv`)
+
+| Benchmark Slice (`2026` Test / `2025` Holdout) | `HistGB` Long Run 8 → Run 9 (Δ) | `HistGB` Short Run 8 → Run 9 (Δ) |
+|---|---:|---:|
+| **Fantasy Basel 2026 — All garages (`08–20h`)** | `19.22 → 17.55` (**−1.67 pp**, best!) | `18.52 → 16.48` (**−2.04 pp**, best!) |
+| **Fantasy Basel 2026 — Parkhaus Messe (`08–20h`)** | `29.40 → 27.30` (**−2.10 pp**, best!) | `36.23 → 31.52` (**−4.71 pp**) |
+| **Weihnachtsmarkt 2025 Holdout — City wknd** | `15.34 → 14.21` (**−1.13 pp**) | `13.24 → 12.46` (**−0.78 pp**, best!) |
+| **Weihnachtsmarkt 2025 Holdout — All daytime** | `15.88 → 15.30` (**−0.58 pp**) | `13.40 → 13.89` (+0.49 pp) |
+| **Art Basel 2026 (`art_basel`, all 15 garages)** | `15.34 → 14.28` (**−1.06 pp**, best!) | `12.89 → 12.59` (**−0.30 pp**, best!) |
+| **Basel Tattoo 2026 (`19–23h`, Kleinbasel)** | `22.80 → 18.16` (**−4.64 pp**, best!) | `18.49 → 16.63` (**−1.86 pp**, best!) |
+| **Swissbau 2026 (`fachmesse`, all 15 garages)** | `14.27 → 13.73` (**−0.54 pp**) | `12.68 → 11.94` (**−0.74 pp**, best!) |
+
+---
+
+### 3. Per-Garage Verification, PoC Rationale & Honest Trade-Offs
+
+1. **Why Day-Level `>= 3h/day > 1.15×` + Hour-Level `1.10×` (`01_daten.ipynb`, Cell 55):**
+   * Previously, Cell 55 only deleted individual hours with `free > 1.10 × total` (`01_daten.ipynb` now removes `14,116` day-level rows + `747` remaining single-hour outliers, resulting in `398,867 × 26` rows with **zero change** to adjusted capacities: `315.5` Centralbahn, `54.5` Clarahuus, `799.0` Messe → `max |y8 - y9| = 0.000000` on all `106,277` common test rows).
+   * In `poc_daylevel_cell54.ipynb` (v2, zero double-burn-in), `>= 3h > 1.15×` matched `>= 3h > 1.10×` on strict common Short RMSE (`10.326` vs. `10.324`) while eliminating `1.10×`'s `+0.049` Long-horizon uptick and preserving **`86%`** of Centralbahn's `2026` test coverage (`6,151` vs. `5,537` rows) by avoiding Centralbahn's mild `316–329` overnight drift.
+   * Only 3 garages ever trigger the filter: **Centralbahn** (`May–Oct 2025` & `Sep 2026` scale shifts), **Messe** (`153` pre-shutdown rows in late Oct/Nov 2026), and **Clarahuus** (`112` corrupted 2024–2025 training rows, `0` test rows).
+2. **Broad Per-Garage Wins on Strict Common Test Rows (`n = 106,277`):**
+   * **Short (`11` of `15` garages improved):** `Centralbahn` `10.57 → 9.88` (**`−0.69 pp`**; Oct `23.0 → 18.8`, Bias `−18.4 → −11.4`), `Claramatte` `14.30 → 13.82` (`−0.48`), `Messe` `14.31 → 13.86` (`−0.45`; full test `15.21 → 13.86`, **`−1.35 pp`**), `Steinen` `−0.41`, `Storchen` `−0.26`, `Anfos` `−0.24`, `Elisabethen` `−0.20`, `Kunstmuseum` `−0.11`, `Bad. Bahnhof` `−0.09`, `City` `4.25 → 4.17` (`−0.07`).
+   * **Long (`10` of `15` garages improved):** `Claramatte` `−0.85`, `Storchen` `−0.45`, `Steinen` `−0.43`, `Kunstmuseum` `−0.35`, `Elisabethen` `−0.23`, `Anfos` `−0.18`, `City` `−0.16`, `Europe` `−0.10`.
+3. **Honest Trade-Offs to Document:**
+   * **Centralbahn `Jan 2026` lag starvation & Long-horizon summer uptick:** Removing the `~160`-day `May–Oct 2025` block leaves `auslastung_median_91` empty `91..140` days later (`Jan 2026`: `n = 0` at Centralbahn). On Centralbahn's **Long** model, `max_iter = 300` fit Centralbahn's clean `2024` summer more closely (`Jun–Jul 2026` Long `10.1 → 17.1`, `8.7 → 16.0`; Centralbahn Long common `10.79 → 12.58`, while Centralbahn **Short** dropped `10.57 → 9.88` and overall Long still hit a new global best `11.406`!).
+   * **Live App (`app/app.py`) design note:** Do **not** mirror strict day-level dropping inside `app/app.py`'s trailing 140-day live API window (a future multi-month Centralbahn scale shift would empty its live lag buffer); keep `app/app.py` on safe hour-level capping while training benefits from day-level cleaning.
+
+---
+
+### 4. Pipeline Synchronization Status
+* **Completed:** `01_daten.ipynb` (`398,867 × 26`), `03_modelle.ipynb` (exported `models/parkhaus_modell_lang.joblib` & `models/parkhaus_modell_kurz.joblib` at **`1.00 MB` each**, `2.00 MB` total), `experiment_log.csv`, `event_benchmark_log.csv`, `predictions/9_daylevel_capacity_filter.csv`, and `docs/exp-documentation.md`.
+* **Next:** Sync `docs/feature-lookup.md` row counts/metrics to Run 9 (`398,867 × 26`, `11.406 / 10.276`, `1.00 MB` each) and align `02_explorativ.ipynb` & `app/app.py`.
