@@ -362,3 +362,72 @@
     * **`models/parkhaus_modell_kurz.joblib`** (`0.51 MB`, days `1–7`)
     *(Combined footprint `1.02 MB` — nearly **40× smaller** than the old `39.68 MB` Random Forest!)*
   * `app/app.py`: Removed `verkehr_typisch` and the `id_*` one-hot loop, computes both rolling medians from the **exact same single API call** (`100014`, naturally fault-tolerant to 1–7 day API publication delays), routes `datum < heute + 7d` to `modell_kurz` and `datum >= heute + 7d` to `modell_lang`, and clips predictions to `[0, 100]`.
+
+---
+
+# 7) **Test 7: Additional Published Major Basel Events (`7_additional_basel_events` — ACCEPTED)**
+**Results in `experiment_log.csv`, `event_benchmark_log.csv`, and `predictions/7_additional_basel_events.csv`** *(branch `exp/additional-events`; motivated by forensic EDA of the Top 6 high-error car parks + validated in isolated PoC `poc_additional_events.ipynb`)*
+
+*(Note on dataset refresh between Run 6 docs and Run 6 committed `main`: after teammates corrected `01_daten.ipynb` on `main`, the exact refreshed `6_2tier_histgb_no_traffic` baseline is `n_train = 287,766` / `n_test = 107,464`, Short `11.196` RMSE / `7.190` MAE, Long `12.281` RMSE / `8.101` MAE. Both Run 6 and Run 7 below are evaluated on this **exact same `395,230`-row dataset and `2026-01-01` cutoff**.)*
+
+### 1. Before vs. After — Global Test Set (`2026-01-01` → `2026-11-25`, `n_train = 287,766`, `n_test = 107,464`)
+
+| Model & Horizon | Features | Run 6 RMSE / MAE | Run 7 RMSE / MAE | Change (RMSE / MAE) | Run 7 Train RMSE (Gap) | 12 Stable / 3 Drifting RMSE |
+|---|---:|---:|---:|---:|---:|---:|
+| **Linear Regression** *(91d)* | 30 → 33 | 13.862 / 9.471 | **13.808 / 9.453** | −0.054 / −0.018 | 14.91 (−1.10) | — |
+| **Decision Tree tuned** *(91d)* | 30 → 33 | 13.308 / 8.891 | **13.300 / 8.839** | −0.008 / −0.052 | 11.78 (+1.52) | — |
+| **Random Forest tuned** *(91d)* | 30 → 33 | 12.210 / 8.075 | **12.121 / 8.025** | −0.089 / −0.050 | 3.42 (+8.70) | — |
+| **Random Forest app** *(91d, `leaf=10`)* | 30 → 33 | 12.169 / 8.295 | **11.986 / 8.285** | **−0.183** / −0.010 | — | — |
+| **Gradient Boosting tuned** *(91d)* | 30 → 33 | 12.637 / 8.252 | **12.585** / 8.304 | −0.052 / +0.052 | 11.18 (+1.40) | — |
+| **HistGB (one-hot, untuned)** *(91d)* | 30 → 33 | 12.801 / 8.478 | **12.610 / 8.416** | −0.191 / −0.062 | 11.41 (+1.20) | — |
+| **HistGB (native cat, untuned)** *(91d)* | 16 → 19 | 12.530 / 8.283 | **12.282 / 8.197** | **−0.248 / −0.086** | 11.16 (+1.12) | — |
+| **`HistGB_tuned` Long (`8–91d`)** | **16 → 19** | 12.281 / 8.101 | **11.933 / 7.884** *(11.932 clipped)* | **−0.348 / −0.217** *(new best!)* | 10.126 (+1.81) | **9.683** *(−0.561)* / 20.763 |
+| **`HistGB_tuned` Short (`1–7d`)** | **16 → 19** | 11.196 / 7.190 | **10.887 / 7.030** *(10.886 clipped)* | **−0.309 / −0.160** *(new best!)* | 9.621 (+1.27) | **9.261** *(−0.599)* / 17.693 |
+
+*(5-fold `TimeSeriesSplit` `GridSearchCV` improved mean CV RMSE from **`13.98` → `13.83`** and upgraded `max_leaf_nodes` from `31` → `63`: `{'learning_rate': 0.05, 'max_features': 0.5, 'max_iter': 300, 'max_leaf_nodes': 63}`.)*
+
+---
+
+### 2. Targeted Event Benchmarks (`event_benchmark_log.csv` & Exact Merged Predictions)
+
+| Benchmark Slice (`2026` Test / `2025` Holdout) | `HistGB` Long Run 6 → Run 7 (Δ) | `HistGB` Short Run 6 → Run 7 (Δ) |
+|---|---:|---:|
+| **Basel Tattoo 2026 (`19–23h`, Claramatte/Messe/Europe)** | `44.25 → 18.13` (**−26.12 pp**) | `40.93 → 17.61` (**−23.32 pp**) |
+| **Swissbau 2026 (`fachmesse`, all 15 garages)** | `19.18 → 13.45` (**−5.73 pp**) | `18.05 → 12.03` (**−6.02 pp**) |
+| **Art Basel 2026 (`art_basel`, all 15 garages)** | `18.29 → 14.91` (**−3.38 pp**) | `16.69 → 12.93` (**−3.76 pp**) |
+| **Fantasy Basel 2026 — Parkhaus Messe (`08–20h`)** | `32.38 → 31.71` (−0.67 pp) | `39.77 → 31.30` (**−8.47 pp**) |
+| **Fantasy Basel 2026 — All garages (`08–20h`)** | `21.99 → 22.32` (+0.33 pp) | `21.64 → 20.46` (**−1.18 pp**) |
+| **Weihnachtsmarkt 2025 Holdout — City wknd** | `14.88 → 13.79` (**−1.09 pp**) | `12.93 → 12.60` (−0.33 pp) |
+| **Weihnachtsmarkt 2025 Holdout — All daytime** | `15.60 → 15.09` (−0.51 pp) | `13.31 → 13.68` (+0.37 pp) |
+| **Fasnacht 2026 (all garages)** | `15.64 → 14.27` (**−1.38 pp**) | `16.04 → 15.04` (**−1.01 pp**) |
+| **CH Public Holidays 2026** | `14.06 → 13.66` (−0.40 pp) | `13.45 → 12.71` (−0.74 pp) |
+| **Herbstmesse 2026** | `14.55 → 14.36` (−0.19 pp) | `13.64 → 13.58` (−0.06 pp) |
+
+---
+
+### 3. Why These 3 Events Worked — Evidence Chain, Rejected Variants & Honest Diagnostics
+
+1. **Discoverable in `02_explorativ.ipynb` (Round 2 Residual Analysis, Section 8.2b) & Served via Shared CSV (`data/basel_events.csv`):**
+   * After excluding Round 1 events (`weihnachtsmarkt`, `fantasy_basel`), **11 of the Top 12** remaining unexplained citywide daytime days (`+10.8` to `+13.4 pp`) belong to Messe Basel's two flagship biennial B2B mega-fairs — **Igeho** (`Nov 2023`, `Nov 2025`) and **Swissbau** (`Jan 2024`, `Jan 2026`) — with identical spatial footprints (`Messe +33–46 pp`, `Claramatte +31–51 pp`, `Europe +19–31 pp`). Grouping both into **`fachmesse`** gave 3 training fairs (`2023–2025`) that generalized out-of-sample to `Swissbau 2026` (**`−6.02 pp`**).
+   * At `Parkhaus Messe`, **Art Basel** (annual mid-June, 6-day VIP + Public) jumped out every year (`+30` to `+44 pp`) → **`art_basel`**.
+   * At `Parkhaus Claramatte` during evenings (`19:00–23:00`), **13 of the Top 15** unexplained evenings across all four years (`2023–2026`) were **Basel Tattoo** (`+67` to `+82 pp`, plus `+18` to `+47 pp` at `Messe`, `Europe`, `Rebgasse`, `Storchen`) → **`basel_tattoo`**.
+   * Unlike rule-based events, these three shift by ±1 week across years, but their official dates are published **1–2 years in advance** (`2023–2027/2028`), stored once in tracked **`data/basel_events.csv`** for 100% train–serve parity between `01_daten.ipynb` and `app/app.py`.
+
+2. **Super-Additive Synergy & Per-Garage Wins (11 of 12 Stable Garages Improved):**
+   * Individually in `poc_additional_events.ipynb`, `art_basel` (`−0.023`), `basel_tattoo` (`−0.115`), and `fachmesse` (`−0.047`) summed to `−0.185 pp` on Short RMSE — yet combined delivered **`−0.309 pp` Short / `−0.348 pp` Long**, because simultaneously tagging January (`Swissbau`), June (`Art Basel`), and July (`Basel Tattoo`) stopped `HistGB` from baking those fairs into normal monthly priors (cutting Messe's July post-Art-Basel echo by `−1.50 pp` automatically and improving even-year mid-November non-Igeho days by `−0.9` to `−1.2 pp`!).
+   * Largest Short RMSE reductions: **`Claramatte` `15.91 → 13.83` (`−2.07 pp`)**, **`Messe` `16.49 → 14.95` (`−1.54 pp`)**, **`Europe` `14.26 → 13.79` (`−0.47 pp`)**, **`Steinen` `−0.36`**, **`Elisabethen` `−0.24`**, **`Storchen` `−0.22`**, **`Anfos` `−0.19`**, **`City` `4.33 → 4.19` (`−0.15 pp`)**.
+
+3. **PoC Ablations & Granular Stress-Test Verdicts (What We Rejected & Verified):**
+   * **Rejected `art_basel_aufbau` / `art_basel_13d` (`D2`/`D3`):** Merging 7-day build-up diluted `Art Basel VIP+Pub` (`+2.4 pp` worse) and `Fantasy Basel Messe` (`+7.7 pp` worse); a separate 4th `art_basel_aufbau` column degraded Long RMSE (`+0.041 pp`) and had zero stable-garage edge across seeds `[7, 17, 42]`.
+   * **Rejected `fachmesse_ext` (`+ Ilmac, Holz`):** Adding smaller/triennial fairs worsened Long RMSE (`12.219 → 12.296`).
+   * **Rejected event-cleaned rolling medians (`E1`/`E2`):** Excluding event days from the 8-week lag window worsened global Short RMSE (`+0.13–0.14 pp`), MAE (`+0.11 pp`), and sparse/drifting garages (`+0.61 pp`) by shrinking the effective lag sample size.
+   * **Stress-tested against side-effects & overfitting:** 5/5 random seeds (`7, 17, 42, 99, 123`) won decisively (`−0.329 ± 0.060` Short; `−0.301 ± 0.043` Long); zero false spillover onto the 10 non-Kleinbasel garages during any of the 3 events (`−0.91`, `−0.14`, `−0.36 pp`); zero daytime leakage during Basel Tattoo (`00–07h: −0.19`, `08–18h: −1.00`, `19–23h: −9.74`); and all 310 non-new-event days were net positive (Run 7 mean `−0.040 pp`, median `−0.034 pp`, 91 improved vs. 74 degraded).
+   * **Consciously excluded (documented in `02_explorativ.ipynb`):** single-day `Heiligabend` / `Silvester` / `Jul 31`, irregular/smaller fairs, and unscheduled non-Tattoo `Claramatte` evening shows (`Musical Theater` / `Kaserne` — no open Basel API, documented under Future Work).
+
+4. **Honest Note on Train–Test Gap & `max_leaf_nodes: 31 → 63`:**
+   * At fixed `max_leaf_nodes = 31` (PoC), the 3 event flags **shrank** the train–test gap (`+0.71 → +0.67` Short; `+1.21 → +1.18` Long).
+   * In official Run 7, `GridSearchCV` automatically selected `max_leaf_nodes = 63` (better CV `13.83` vs. `13.92`, driving the `−0.60 pp` stable-garage win and `−8.5 pp` Fantasy Basel Messe / `−1.0 pp` Fasnacht wins). This widened the train–test gap modestly (`+0.68 → +1.27` Short; `+1.21 → +1.81` Long — still far tighter than `RF_tuned`'s `+8.70`) and nudged **Centralbahn** up (`14.45 → 15.71`, `+1.26 pp`) because finer `parkhaus_id × month` leaves fit Centralbahn's sensor-corrupted May–Oct 2025 training offset slightly harder — an artifact that Track 2's sensor-cleaning branch directly resolves.
+
+### 4. Pipeline Synchronization Status (`exp/additional-events`)
+* **Completed:** `data/basel_events.csv` (16 curated rows, Git-tracked), `01_daten.ipynb` (`395,230 × 26`), `02_explorativ.ipynb` (Section 6.1 3-panel local/evening chart + Section 8.2b Round 2 residual discovery), `03_modelle.ipynb` (19 native-cat / 33 one-hot features, `Test C` event benchmarks, exported `models/parkhaus_modell_lang.joblib` & `models/parkhaus_modell_kurz.joblib` at **`1.00 MB` each**, `2.00 MB` combined).
+* **Next:** Sync `app/app.py` to load `data/basel_events.csv` (Step 4) and update `docs/feature-lookup.md`, then merge cleanly with teammates' updates on `main`.

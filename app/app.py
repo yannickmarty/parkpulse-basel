@@ -243,8 +243,25 @@ def schulfreie_tage_laden():
 
 
 # ----------------------------------------------------------------------------------
-# 4. Major Basel events (copied from notebook 01)
+# 4. Major Basel events (same logic and shared CSV as notebook 01)
 # ----------------------------------------------------------------------------------
+
+@st.cache_data
+def events_kalender_laden():
+    # Shared published event dates (Art Basel, Basel Tattoo, Swissbau / Igeho),
+    # maintained in one table for both notebook 01 and this app.
+    return pd.read_csv("data/basel_events.csv")
+
+
+def event_tage_aus_kalender(event_name):
+    # Expand each (start_date, end_date) row for event_name into all calendar dates
+    df_events = events_kalender_laden()
+    auswahl = df_events[df_events["event"] == event_name]
+    tage = []
+    for index, zeile in auswahl.iterrows():
+        tage.extend(pd.date_range(zeile["start_date"], zeile["end_date"]).date)
+    return tage
+
 
 def herbstmesse_tage(jahre):
     # Starts on the Saturday before 30 October and lasts until the Sunday two weeks later
@@ -321,6 +338,9 @@ def prognose_berechnen(heute):
     tabelle["fasnacht"] = tabelle["datum"].isin(fasnacht_tage(jahre))
     tabelle["weihnachtsmarkt"] = tabelle["datum"].isin(weihnachtsmarkt_tage(jahre))
     tabelle["fantasy_basel"] = tabelle["datum"].isin(fantasy_basel_tage(jahre))
+    tabelle["art_basel"] = tabelle["datum"].isin(event_tage_aus_kalender("art_basel"))
+    tabelle["basel_tattoo"] = tabelle["datum"].isin(event_tage_aus_kalender("basel_tattoo"))
+    tabelle["fachmesse"] = tabelle["datum"].isin(event_tage_aus_kalender("fachmesse"))
 
     # 5.4 Weather: forecast for the next 16 days, after that the typical weather
     tabelle = pd.merge(tabelle, wetter_prognose_laden(), on=["datum", "uhrzeit"], how="left")
@@ -421,6 +441,12 @@ def besondere_tage_text(zeile):
         merkmale.append("Weihnachtsmarkt")
     if zeile["fantasy_basel"]:
         merkmale.append("Fantasy Basel")
+    if zeile["art_basel"]:
+        merkmale.append("Art Basel")
+    if zeile["basel_tattoo"]:
+        merkmale.append("Basel Tattoo")
+    if zeile["fachmesse"]:
+        merkmale.append("Major trade fair (Swissbau / Igeho)")
     return ", ".join(merkmale)
 
 
@@ -882,7 +908,8 @@ with tab_events:
     # Upcoming special days in the next 91 days for the selected car park
     ph_events = prognose[prognose["title"] == titel].copy()
     event_spalten = ["feiertag_ch", "feiertag_de", "feiertag_fr", "schulfrei",
-                     "herbstmesse", "fasnacht", "weihnachtsmarkt", "fantasy_basel"]
+                     "herbstmesse", "fasnacht", "weihnachtsmarkt", "fantasy_basel",
+                     "art_basel", "basel_tattoo", "fachmesse"]
     sondertage = ph_events[ph_events[event_spalten].any(axis=1)]
 
     if len(sondertage) == 0:
