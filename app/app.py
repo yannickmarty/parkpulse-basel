@@ -307,6 +307,14 @@ def fantasy_basel_tage(jahre):
     return tage
 
 
+def heiligabend_tage(jahre):
+    # Christmas Eve: always 24 December (not a public holiday, so the holidays package doesn't know it)
+    tage = []
+    for jahr in jahre:
+        tage.append(dt.date(jahr, 12, 24))
+    return tage
+
+
 # ----------------------------------------------------------------------------------
 # 5. The forecast and helper functions
 # ----------------------------------------------------------------------------------
@@ -341,6 +349,7 @@ def prognose_berechnen(heute):
     tabelle["art_basel"] = tabelle["datum"].isin(event_tage_aus_kalender("art_basel"))
     tabelle["basel_tattoo"] = tabelle["datum"].isin(event_tage_aus_kalender("basel_tattoo"))
     tabelle["fachmesse"] = tabelle["datum"].isin(event_tage_aus_kalender("fachmesse"))
+    tabelle["heiligabend"] = tabelle["datum"].isin(heiligabend_tage(jahre))
 
     # 5.4 Weather: forecast for the next 16 days, after that the typical weather
     tabelle = pd.merge(tabelle, wetter_prognose_laden(), on=["datum", "uhrzeit"], how="left")
@@ -447,6 +456,8 @@ def besondere_tage_text(zeile):
         merkmale.append("Basel Tattoo")
     if zeile["fachmesse"]:
         merkmale.append("Major trade fair (Swissbau / Igeho)")
+    if zeile["heiligabend"]:
+        merkmale.append("Christmas Eve")
     return ", ".join(merkmale)
 
 
@@ -909,7 +920,7 @@ with tab_events:
     ph_events = prognose[prognose["title"] == titel].copy()
     event_spalten = ["feiertag_ch", "feiertag_de", "feiertag_fr", "schulfrei",
                      "herbstmesse", "fasnacht", "weihnachtsmarkt", "fantasy_basel",
-                     "art_basel", "basel_tattoo", "fachmesse"]
+                     "art_basel", "basel_tattoo", "fachmesse", "heiligabend"]
     sondertage = ph_events[ph_events[event_spalten].any(axis=1)]
 
     if len(sondertage) == 0:
