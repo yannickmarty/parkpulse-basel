@@ -546,3 +546,43 @@
 ### 4. Pipeline Synchronization Status
 * **Completed:** `01_daten.ipynb` (`398,867 × 26`), `03_modelle.ipynb` (exported `models/parkhaus_modell_lang.joblib` & `models/parkhaus_modell_kurz.joblib` at **`1.00 MB` each**, `2.00 MB` total), `experiment_log.csv`, `event_benchmark_log.csv`, `predictions/9_daylevel_capacity_filter.csv`, and `docs/exp-documentation.md`.
 * **Next:** Sync `docs/feature-lookup.md` row counts/metrics to Run 9 (`398,867 × 26`, `11.406 / 10.276`, `1.00 MB` each) and align `02_explorativ.ipynb` & `app/app.py`.
+
+---
+
+# 10) **Test 10: 12-Week Median (`10a` — REJECTED) & New Feature `heiligabend` (`10b` — ACCEPTED)**
+**Tested on branch `Corrections-Yannick` and on the data of test 9, merged into `main` on 4 December 2026.** *(After this test, the logging cells were removed from `03_modelle.ipynb`, because it now only contains our final code. So test 10 is not in `experiment_log.csv` / `event_benchmark_log.csv`; its results are documented here. The final model results are in section 10 of `03_modelle.ipynb`.)*
+
+### 1. Hypotheses
+* **10a:** A median of **12 weeks** (`91..168d` for the long horizon, `7..84d` for the short horizon) covers the same time span as our forecast (3 months) and is more robust against single special days than 8 weeks.
+* **10b:** The residual analysis in `02_explorativ.ipynb` (section 8) showed that **Christmas Eve** is about `−9` to `−12 pp` emptier than a normal day. It is not a public holiday, so no feature covered it. New feature: `heiligabend` (24 December, simple date rule in `01_daten.ipynb` and `app/app.py`).
+* *(The same residual analysis also found the trade fairs Swissbau and Igeho. On the branch they were added as `grosse_messe`; in the merge we kept `fachmesse` from test 7 instead, because it covers the same days.)*
+
+### 2. Test 10a: 8 vs. 12 weeks (same data, same test period 2026, untuned `HistGB` native cat, data before test 7, with `heiligabend` and the trade fairs as features)
+
+| Median window | Long (`median_91`) Test RMSE | Short (`median_7`) Test RMSE |
+|---|---:|---:|
+| **8 weeks** | **12.726** | **11.216** |
+| 12 weeks | 12.936 | 11.536 |
+
+*(Medians recomputed from the saved `parkhaus_stunden.csv` with the same `rolling_median_lag()` logic; the 2026 test period is identical for both variants.)*
+
+A full run of `03_modelle.ipynb` with 12 weeks confirmed it: with the same code, 8 weeks was better for Linear Regression (`14.035 → 13.759`), the tuned Decision Tree (`13.494 → 13.368`) and the tuned Random Forest (`12.486 → 12.165`).
+
+**Why 12 weeks is worse:** the oldest values are up to 5½ months old and often from another season (e.g. summer values for a forecast in December). This matches PoC 6b (an older `147..196d` lag also hurt).
+
+### 3. Test 10b: `heiligabend` (data of test 9, `HistGB` with the tuned parameters of test 9)
+Christmas Eve is not in the 2026 test period (the data ends in November 2026). So we trained only with the data **before 1 December** of a year and predicted Christmas Eve (`08–20h`, all car parks) of the same year:
+
+| Christmas Eve | Horizon | RMSE without `heiligabend` | RMSE with `heiligabend` |
+|---|---|---:|---:|
+| 2024 | Long | 22.8 | **21.0** |
+| 2024 | Short | 23.8 | **21.4** |
+| 2025 | Long | 21.7 | **15.8** |
+| 2025 | Short | 19.6 | **12.1** |
+
+The RMSE over the whole December stayed the same or got slightly better. So the feature helps exactly on the day it was made for and doesn't hurt the other days.
+
+### 4. Decision
+* **10a rejected:** we keep the **8-week** median.
+* **10b accepted:** `heiligabend` is now a feature in `01_daten.ipynb`, `03_modelle.ipynb` and `app/app.py` (20 model features in total).
+* **Other changes in this step:** `03_modelle.ipynb` was restructured (only final code, explanations and conclusions; logging and event benchmarks removed, a simpler table "Error on special days" added). The grid searches were checked at their edges (see the results of each model in `03_modelle.ipynb`). The rejected test 5 notebook was moved to `Jupyter_Notebooks/archive/`.

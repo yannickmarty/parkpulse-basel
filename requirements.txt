@@ -1,9 +1,9 @@
-# Packages for the Streamlit app (Streamlit Cloud installs them automatically)
-# Important: use the same scikit-learn version as on the computer where you trained the model
-# (check it with "pip show scikit-learn" and write it here, e.g. scikit-learn==1.7.2)
+# Packages for the notebooks and the Streamlit app (Streamlit Cloud installs them automatically)
+# Important: scikit-learn must have the same version as on the computer where the models were trained
+# (check it with "pip show scikit-learn"). Otherwise the saved models in models/ may not load.
 streamlit
 pandas
-scikit-learn
+scikit-learn==1.9.1
 joblib
 holidays
 matplotlib
