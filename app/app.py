@@ -10,6 +10,7 @@
 # Before the first start, run notebook 03 until the end once. It saves the trained model in models/.
 
 import datetime as dt
+from pathlib import Path
 from urllib.parse import urlencode
 
 import pandas as pd
@@ -54,6 +55,10 @@ GESCHAEFTSZEIT_ENDE = 18   # last hour that starts before 19:00
 # Base address of the API of the open data portal Basel-Stadt
 API = "https://data.bs.ch/api/explore/v2.1/catalog/datasets/"
 
+# Project folder (parkpulse-basel). __file__ is this file (app/app.py), .parent.parent goes up two levels.
+# With this, the app finds the data and the models, no matter from which folder it is started.
+ORDNER = Path(__file__).parent.parent
+
 # Today in Swiss time (the server of Streamlit Cloud runs in UTC, so we set the time zone)
 heute = pd.Timestamp.now(tz="Europe/Zurich").date()
 
@@ -67,18 +72,19 @@ heute = pd.Timestamp.now(tz="Europe/Zurich").date()
 @st.cache_data
 def daten_laden():
     # Same table as in notebooks 02 and 03 (created in notebook 01)
-    df = pd.read_csv("data/processed/parkhaus_stunden.csv")
+    # .csv.gz = compressed csv (7 MB instead of 91 MB), pandas unzips it automatically
+    df = pd.read_csv(ORDNER / "data/processed/parkhaus_stunden.csv.gz")
     df["stunde"] = pd.to_datetime(df["stunde"], utc=True).dt.tz_convert("Europe/Zurich")
     return df
 
 
 @st.cache_resource
 def modelle_laden():
-    # Both tuned HistGradientBoosting models saved at the end of notebook 03 (~0.5 MB each):
+    # Both tuned HistGradientBoosting models saved at the end of notebook 03 (~1 MB each):
     # - modell_kurz: short-horizon forecasts (next 7 days, uses auslastung_median_7)
     # - modell_lang: long-horizon forecasts (days 8–91, uses auslastung_median_91)
-    modell_kurz = joblib.load("models/parkhaus_modell_kurz.joblib")
-    modell_lang = joblib.load("models/parkhaus_modell_lang.joblib")
+    modell_kurz = joblib.load(ORDNER / "models/parkhaus_modell_kurz.joblib")
+    modell_lang = joblib.load(ORDNER / "models/parkhaus_modell_lang.joblib")
     return modell_kurz, modell_lang
 
 
@@ -105,15 +111,13 @@ belegung_typisch = belegung_typisch.rename(columns={"auslastungen": "belegung_ty
 # 3. Get the newest data from the web APIs
 # ----------------------------------------------------------------------------------
 # ttl = "time to live": after this many seconds, the data is loaded again from the API.
+# If an API doesn't answer, these functions stop with an error. Streamlit doesn't save errors in the cache,
+# so we catch the error where we call the function (try / except) and the app tries the API again later.
 
 @st.cache_data(ttl=86400)
 def standorte_laden():
     # Location of every car park (data.bs.ch, dataset 100044, same as in notebook 01)
-    try:
-        standorte = pd.read_csv(API + "100044/exports/csv?select=id,geo_point_2d", sep=";")
-    except Exception:
-        return pd.DataFrame(columns=["id", "lat", "lon"])
-
+    standorte = pd.read_csv(API + "100044/exports/csv?select=id,geo_point_2d", sep=";")
     standorte = standorte.dropna()
     # Location "47.56, 7.58" -> two columns lat and lon
     standorte[["lat", "lon"]] = standorte["geo_point_2d"].str.split(",", expand=True).astype(float)
@@ -125,11 +129,15 @@ def live_daten_laden():
     # Live occupancy of all car parks (data.bs.ch, dataset 100088, updated every minute)
     live = pd.read_csv(API + "100088/exports/csv", sep=";")
 
-    # Remove rows without capacity (the API also has an empty test row "Parkhaus" and Post Basel without capacity)
-    live = live.dropna(subset=["total"])
+    # Use our corrected capacity from notebook 01 instead of the capacity of the API
+    # (e.g. Centralbahn: 315.5 instead of 287, otherwise the occupancy can be negative).
+    # The merge also removes car parks that are not in our model (Post Basel and the empty test row "Parkhaus").
+    live = live.drop(columns="total")
+    live = pd.merge(live, parkhaeuser[["id", "total"]], on="id")
+    live = live.dropna(subset=["free"])
 
-    # Occupancy in % (same formula as in notebook 01)
-    live["auslastung"] = (live["total"] - live["free"]) / live["total"] * 100
+    # Occupancy in % (same formula as in notebook 01), between 0 and 100
+    live["auslastung"] = ((live["total"] - live["free"]) / live["total"] * 100).clip(0, 100)
 
     # Location "47.56, 7.58" -> two columns lat and lon (for the map)
     live[["lat", "lon"]] = live["geo_point_2d"].str.split(",", expand=True).astype(float)
@@ -163,18 +171,12 @@ def belegung_medians_laden(heute):
     # 3) Compute BOTH 8-week rolling medians:
     #    - auslastung_median_7 (7..56 days before) for the short-horizon model (next 7 days)
     #    - auslastung_median_91 (91..140 days before) for the long-horizon model (days 8–91)
-    parameter = {"select": "published, id, auslastungen, free",
+    parameter = {"select": "published, id, free",
                  "where": f"published >= date'{heute - dt.timedelta(days=TAGE_VORAUS + 49)}'",
                  "timezone": "Europe/Zurich"}
     # urlencode turns the parameters into a valid web address (e.g. spaces become %20)
     url = API + "100014/exports/csv?" + urlencode(parameter)
-    try:
-        belegung = pd.read_csv(url, sep=";")
-    except Exception:
-        # If the API doesn't answer, return empty tables. The app then falls back to typical values.
-        leer_7 = pd.DataFrame(columns=["id", "datum", "uhrzeit", "auslastung_median_7"])
-        leer_91 = pd.DataFrame(columns=["id", "datum", "uhrzeit", "auslastung_median_91"])
-        return leer_7, leer_91, set(), set()
+    belegung = pd.read_csv(url, sep=";")
 
     belegung["stunde"] = pd.to_datetime(belegung["published"], utc=True).dt.tz_convert("Europe/Zurich")
 
@@ -183,7 +185,12 @@ def belegung_medians_laden(heute):
     belegung["uhrzeit"] = belegung["stunde"].dt.hour
 
     # One value per car park and hour (average, same as in notebook 01)
-    belegung = belegung.groupby(["id", "datum", "uhrzeit"], as_index=False)[["auslastungen", "free"]].mean()
+    belegung = belegung.groupby(["id", "datum", "uhrzeit"], as_index=False)["free"].mean()
+
+    # Occupancy with our corrected capacity, exactly like in notebook 01 (the model was trained with these values).
+    # The column "auslastungen" of the API uses the old capacity (e.g. Centralbahn 287 instead of 315.5).
+    belegung = pd.merge(belegung, parkhaeuser[["id", "total"]], on="id")
+    belegung["auslastungen"] = ((belegung["total"] - belegung["free"]) / belegung["total"] * 100).clip(0, 100)
 
     # Same >24h stuck-sensor / closed-garage filter as in notebook 01:
     # find consecutive runs where "free" does not change at all within the same car park.
@@ -201,7 +208,7 @@ def belegung_medians_laden(heute):
     eingefroren_ids = set(aktuell.loc[(aktuell["laenge"] > 24) & (~ist_veraltet), "id"])
 
     # Remove all >24h frozen streaks before computing rolling medians (causal fallback fills any resulting gaps)
-    belegung = belegung[belegung["laenge"] <= 24].drop(columns=["free", "wechsel", "serie", "laenge"])
+    belegung = belegung[belegung["laenge"] <= 24].drop(columns=["free", "total", "wechsel", "serie", "laenge"])
 
     median_7 = rolling_median_berechnen(belegung, KURZ_HORIZONT_TAGE, "auslastung_median_7")
     median_91 = rolling_median_berechnen(belegung, TAGE_VORAUS, "auslastung_median_91")
@@ -213,11 +220,7 @@ def wetter_prognose_laden():
     # Weather forecast for Basel for the next 16 days (open-meteo.com, free, no key needed)
     url = ("https://api.open-meteo.com/v1/forecast?latitude=47.56&longitude=7.59"
            "&hourly=temperature_2m,precipitation&timezone=Europe/Zurich&forecast_days=16")
-    try:
-        antwort = requests.get(url, timeout=10).json()   # the answer is JSON (like a Python dictionary)
-    except Exception:
-        return pd.DataFrame(columns=["datum", "uhrzeit", "temperatur", "niederschlag"])
-
+    antwort = requests.get(url, timeout=10).json()   # the answer is JSON (like a Python dictionary)
     wetter = pd.DataFrame(antwort["hourly"])   # columns: time, temperature_2m, precipitation
     wetter["time"] = pd.to_datetime(wetter["time"])
     wetter["datum"] = wetter["time"].dt.date
@@ -230,10 +233,7 @@ def wetter_prognose_laden():
 def schulfreie_tage_laden():
     # School holidays Basel-Stadt (data.bs.ch, dataset 100397, same as in notebook 01)
     # The dataset also contains the holidays of the next years.
-    try:
-        ferien = pd.read_csv(API + "100397/exports/csv", sep=";")
-    except Exception:
-        return []
+    ferien = pd.read_csv(API + "100397/exports/csv", sep=";")
 
     # Same loop as in notebook 01: all days between start and end
     schulfreie_tage = []
@@ -250,7 +250,7 @@ def schulfreie_tage_laden():
 def events_kalender_laden():
     # Shared published event dates (Art Basel, Basel Tattoo, Swissbau / Igeho),
     # maintained in one table for both notebook 01 and this app.
-    return pd.read_csv("data/basel_events.csv")
+    return pd.read_csv(ORDNER / "data/basel_events.csv")
 
 
 def event_tage_aus_kalender(event_name):
@@ -323,7 +323,7 @@ def heiligabend_tage(jahre):
 
 @st.cache_data(ttl=3600)
 def prognose_berechnen(heute):
-    # 5.1 Empty table: every car park x every day x every hour (16 car parks * 91 days * 24 hours)
+    # 5.1 Empty table: every car park x every day x every hour (15 car parks * 91 days * 24 hours)
     # how="cross" combines every row of the first table with every row of the second table
     tage = pd.DataFrame({"datum": pd.date_range(heute, periods=TAGE_VORAUS).date})
     stunden = pd.DataFrame({"uhrzeit": range(24)})
@@ -341,7 +341,11 @@ def prognose_berechnen(heute):
     tabelle["feiertag_ch"] = tabelle["datum"].isin(holidays.country_holidays("CH", subdiv="BS", years=jahre))
     tabelle["feiertag_de"] = tabelle["datum"].isin(holidays.country_holidays("DE", subdiv="BW", years=jahre))
     tabelle["feiertag_fr"] = tabelle["datum"].isin(holidays.country_holidays("FR", years=jahre))
-    tabelle["schulfrei"] = tabelle["datum"].isin(schulfreie_tage_laden())
+    try:
+        schulfreie_tage = schulfreie_tage_laden()
+    except Exception:
+        schulfreie_tage = []   # API not available -> no school holidays (the app tries again in one hour)
+    tabelle["schulfrei"] = tabelle["datum"].isin(schulfreie_tage)
     tabelle["herbstmesse"] = tabelle["datum"].isin(herbstmesse_tage(jahre))
     tabelle["fasnacht"] = tabelle["datum"].isin(fasnacht_tage(jahre))
     tabelle["weihnachtsmarkt"] = tabelle["datum"].isin(weihnachtsmarkt_tage(jahre))
@@ -352,7 +356,11 @@ def prognose_berechnen(heute):
     tabelle["heiligabend"] = tabelle["datum"].isin(heiligabend_tage(jahre))
 
     # 5.4 Weather: forecast for the next 16 days, after that the typical weather
-    tabelle = pd.merge(tabelle, wetter_prognose_laden(), on=["datum", "uhrzeit"], how="left")
+    try:
+        wetter = wetter_prognose_laden()
+    except Exception:
+        wetter = pd.DataFrame(columns=["datum", "uhrzeit", "temperatur", "niederschlag"])   # only typical weather
+    tabelle = pd.merge(tabelle, wetter, on=["datum", "uhrzeit"], how="left")
     tabelle = pd.merge(tabelle, wetter_typisch, on=["monat", "uhrzeit"], how="left")
     # fillna: where there is no forecast (empty), take the typical value
     tabelle["temperatur"] = tabelle["temperatur"].fillna(tabelle["temperatur_typisch"])
@@ -360,7 +368,13 @@ def prognose_berechnen(heute):
 
     # 5.5 8-week rolling median occupancy baselines (7..56d and 91..140d before, single API call, >24h stuck-sensor filtered).
     # Causal fallback chain mirrors notebook 01: median_7 -> median_91 -> belegung_typisch.
-    median_7, median_91, eingefroren_ids, veraltet_ids = belegung_medians_laden(heute)
+    try:
+        median_7, median_91, eingefroren_ids, veraltet_ids = belegung_medians_laden(heute)
+    except Exception:
+        # API not available -> empty tables, the fillna below then uses the typical occupancy
+        median_7 = pd.DataFrame(columns=["id", "datum", "uhrzeit", "auslastung_median_7"])
+        median_91 = pd.DataFrame(columns=["id", "datum", "uhrzeit", "auslastung_median_91"])
+        eingefroren_ids, veraltet_ids = set(), set()
     tabelle = pd.merge(tabelle, median_91, on=["id", "datum", "uhrzeit"], how="left")
     tabelle = pd.merge(tabelle, median_7, on=["id", "datum", "uhrzeit"], how="left")
     tabelle = pd.merge(tabelle, belegung_typisch, on=["id", "wochentag", "uhrzeit"], how="left")
@@ -498,7 +512,10 @@ def plot_stil(fig, ax, gitter=True, cbar=None):
 
 with st.spinner("Calculating the forecast for the next 3 months ..."):
     prognose = prognose_berechnen(heute)
-    standorte = standorte_laden()
+    try:
+        standorte = standorte_laden()
+    except Exception:
+        standorte = pd.DataFrame(columns=["id", "lat", "lon"])   # no locations -> distances unknown
 
 # Separate the two sensor/status issues so every tab and table can distinguish them clearly
 eingefroren_ids = set(prognose.loc[prognose["sensor_eingefroren"], "id"].unique())
@@ -565,7 +582,7 @@ with st.sidebar.expander(":material/tune: Thresholds & buffers", expanded=True):
                        help="These spaces are never released, because the forecast can be wrong.")
 
 st.sidebar.caption("Model: 2-tier HistGradientBoosting (notebook 03). "
-                   "Average error: ~7 pp (next 7 days) / ~8 pp (days 8–91).")
+                   "Average error (MAE): ~6.7 pp (next 7 days) / ~7.7 pp (days 8–91).")
 
 
 # ----------------------------------------------------------------------------------
@@ -585,15 +602,15 @@ tab_tag, tab_alle, tab_vergleich, tab_plan, tab_events, tab_live = st.tabs([
 # ---------- Tab 1: forecast for one car park and one day ----------
 with tab_tag:
     tag = prognose[(prognose["title"] == titel) & (prognose["datum"] == datum)].sort_values("uhrzeit")
-    kapazitaet = int(tag["total"].iloc[0])
+    kapazitaet = round(tag["total"].iloc[0])   # some capacities have .5 after the correction in notebook 01
 
     st.header(f"{titel} – {datum:%A, %d.%m.%Y}")
 
     # Show clearly whether the chosen date uses the 1–7d short-horizon or 8–91d long-horizon model
     if datum < heute + dt.timedelta(days=KURZ_HORIZONT_TAGE):
-        st.caption("Active model: Short-horizon HistGB (days 1–7, 8-week 7-day rolling baseline · ~7.0 pp avg. error).")
+        st.caption("Active model: Short-horizon HistGB (days 1–7, 8-week 7-day rolling baseline · ~6.7 pp avg. error).")
     else:
-        st.caption("Active model: Long-horizon HistGB (days 8–91, 8-week 91-day rolling baseline · ~7.8 pp avg. error).")
+        st.caption("Active model: Long-horizon HistGB (days 8–91, 8-week 91-day rolling baseline · ~7.7 pp avg. error).")
 
     zeige_sensor_hinweis(titel)
 
@@ -657,7 +674,10 @@ with tab_tag:
             st.warning(f"Expected to be full: {stunden_text(volle_stunden)}. Redirect the traffic to:")
             andere = prognose[(prognose["datum"] == datum) & (prognose["uhrzeit"].isin(volle_stunden))
                               & (prognose["title"] != titel)]
-            alternativen = andere.groupby(["id", "title"], as_index=False)[["prognose", "freie_plaetze"]].mean()
+            # For every other car park: highest occupancy and fewest free spaces during these hours.
+            # (With the average, a car park could be suggested that is itself full in one of these hours.)
+            alternativen = andere.groupby(["id", "title"], as_index=False).agg(prognose=("prognose", "max"),
+                                                                                freie_plaetze=("freie_plaetze", "min"))
             alternativen = alternativen[(alternativen["prognose"] < voll)
                                         & (alternativen["freie_plaetze"] >= MIN_FREIE_PLAETZE)]
             alternativen = mit_distanz(alternativen, tag["id"].iloc[0])
@@ -665,8 +685,9 @@ with tab_tag:
             alternativen = alternativen[["title", "distanz", "prognose", "freie_plaetze"]].copy()
             hat_warnung = alternativen["title"].isin(defekte_titel).any()
             alternativen["title"] = alternativen["title"].map(titel_mit_warnung)
-            alternativen.columns = ["Car park", "Distance in km", "Occupancy in %", "Free spaces"]
-            st.dataframe(alternativen.round({"Distance in km": 1, "Occupancy in %": 0, "Free spaces": 0}),
+            alternativen["freie_plaetze"] = alternativen["freie_plaetze"].astype(int)
+            alternativen.columns = ["Car park", "Distance in km", "Max. occupancy in %", "Min. free spaces"]
+            st.dataframe(alternativen.round({"Distance in km": 1, "Max. occupancy in %": 0}),
                          hide_index=True)
             if hat_warnung:
                 st.caption(SENSOR_LEGENDE)
@@ -700,12 +721,14 @@ with tab_tag:
     # Measure 4: staff planning per shift
     with rechts:
         st.markdown("**:material/groups: Staff planning**")
-        schichten = {"Early shift (06–14)": range(6, 14),
-                     "Late shift (14–22)": range(14, 22),
-                     "Night shift (22–06)": [22, 23, 0, 1, 2, 3, 4, 5]}
+        # The night shift starts at 22:00 and ends at 06:00 on the NEXT morning
+        naechster_tag = prognose[(prognose["title"] == titel) & (prognose["datum"] == datum + dt.timedelta(days=1))]
+        schichten = {"Early shift (06–14)": tag[(tag["uhrzeit"] >= 6) & (tag["uhrzeit"] < 14)],
+                     "Late shift (14–22)": tag[(tag["uhrzeit"] >= 14) & (tag["uhrzeit"] < 22)],
+                     "Night shift (22–06)": pd.concat([tag[tag["uhrzeit"] >= 22],
+                                                       naechster_tag[naechster_tag["uhrzeit"] < 6]])}
         personal = []
-        for name, stunden in schichten.items():
-            schicht = tag[tag["uhrzeit"].isin(stunden)]
+        for name, schicht in schichten.items():
             belegt = (kapazitaet - schicht["freie_plaetze"]).max()
             personen = 1 + int(belegt // PLAETZE_PRO_PERSON)
             personal.append({"Shift": name, "Max. occupied spaces": int(belegt), "Staff": personen})
@@ -775,7 +798,7 @@ with tab_vergleich:
             spitze_row = teil.loc[teil["prognose"].idxmax()]
             zusammenfassung.append({
                 "Car park": titel_mit_warnung(name),
-                "Capacity": int(teil["total"].iloc[0]),
+                "Capacity": round(teil["total"].iloc[0]),
                 "Average (%)": round(teil["prognose"].mean()),
                 "Peak (%)": round(spitze_row["prognose"]),
                 "Peak hour": f"{int(spitze_row['uhrzeit']):02d}:00",
@@ -797,18 +820,21 @@ with tab_vergleich:
     start_id = parkhaeuser[parkhaeuser["title"] == titel]["id"].iloc[0]
     kandidaten_tag = prognose[(prognose["datum"] == datum)
                               & (prognose["uhrzeit"] == suche_stunde)
-                              & (prognose["freie_plaetze"] >= suche_plaetze)].copy()
+                              & (prognose["freie_plaetze"] >= suche_plaetze)
+                              & (prognose["title"] != titel)].copy()   # only the other car parks
     kandidaten_tag = mit_distanz(kandidaten_tag, start_id)
     kandidaten_tag = kandidaten_tag.sort_values(["distanz", "freie_plaetze"], ascending=[True, False])
 
     if len(kandidaten_tag) == 0:
-        st.warning(f"No car park is expected to have at least {suche_plaetze} free spaces at {suche_stunde:02d}:00.")
+        st.warning(f"No other car park is expected to have at least {suche_plaetze} free spaces at {suche_stunde:02d}:00.")
     else:
         anzeige_suche = kandidaten_tag[["title", "distanz", "prognose", "freie_plaetze", "total"]].copy()
+        anzeige_suche["freie_plaetze"] = anzeige_suche["freie_plaetze"].astype(int)
+        anzeige_suche["total"] = anzeige_suche["total"].round().astype(int)   # 315.5 -> 316
         hat_warnung_suche = anzeige_suche["title"].isin(defekte_titel).any()
         anzeige_suche["title"] = anzeige_suche["title"].map(titel_mit_warnung)
         anzeige_suche.columns = ["Car park", f"Distance from {titel} (km)", "Occupancy (%)", "Free spaces", "Capacity"]
-        st.dataframe(anzeige_suche.round({f"Distance from {titel} (km)": 1, "Occupancy (%)": 0, "Free spaces": 0}),
+        st.dataframe(anzeige_suche.round({f"Distance from {titel} (km)": 1, "Occupancy (%)": 0}),
                      hide_index=True)
         if hat_warnung_suche:
             st.caption(SENSOR_LEGENDE)
@@ -822,7 +848,7 @@ with tab_plan:
 
     ph = prognose[prognose["title"] == titel].copy()
     ph["voll"] = ph["prognose"] >= voll
-    kapazitaet = int(ph["total"].iloc[0])
+    kapazitaet = round(ph["total"].iloc[0])
 
     plan = ph.groupby("datum").agg(average=("prognose", "mean"),
                                     peak=("prognose", "max"),
@@ -1056,7 +1082,7 @@ with tab_live:
                                           ascending=[False, False, False])
             anzeige = anzeige[["title_anzeige", "auslastung", "prognose", "delta", "free", "total", "status_text"]]
             anzeige["free"] = anzeige["free"].astype(int)
-            anzeige["total"] = anzeige["total"].astype(int)
+            anzeige["total"] = anzeige["total"].round().astype(int)
 
             def zeile_grau(zeile):
                 if zeile["status_text"] != "offen":

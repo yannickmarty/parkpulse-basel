@@ -11,10 +11,12 @@ Planning tool for the car parks of the city of Basel. The app predicts the hourl
 
 ## How to run
 1. Run the notebooks in this order:
-   1. `01_daten.ipynb` – downloads the raw data into `data/raw/` (not on GitHub) and saves the final table `data/processed/parkhaus_stunden.csv`
+   1. `01_daten.ipynb` – downloads the raw data into `data/raw/` (not on GitHub) and saves the final table `data/processed/parkhaus_stunden.csv.gz` (compressed csv, pandas reads it like a normal csv)
    2. `02_explorativ.ipynb` – plots and analysis of the data
    3. `03_modelle.ipynb` – trains and compares the models and saves the final models in `models/`
-2. Start the app from the project folder: `streamlit run app/app.py`
+2. Start the app: `streamlit run app/app.py`
+
+Streamlit Cloud: choose a Python version close to the one we trained the models with (Python 3.14) under "Advanced settings" when deploying. The version of scikit-learn is fixed in `requirements.txt`, otherwise the saved models may not load.
 
 ## Structure
 - `Jupyter_Notebooks/` – data preparation (01), exploration (02) and models (03)
@@ -22,7 +24,7 @@ Planning tool for the car parks of the city of Basel. The app predicts the hourl
 - `data/raw/` – raw data (not on GitHub, downloaded by `01_daten.ipynb`)
 - `data/basel_events.csv` – published dates of Art Basel, Basel Tattoo and the trade fairs Swissbau and Igeho (used by `01_daten.ipynb` and the app)
 - `data/processed/` – final table for the models and the logs of our experiments
-- `models/` – the two final HistGradientBoosting models: `parkhaus_modell_kurz.joblib` (1 to 7 days ahead) and `parkhaus_modell_lang.joblib` (8 to 91 days ahead)
+- `models/` – the two final HistGradientBoosting models (about 1 MB each): `parkhaus_modell_kurz.joblib` (1 to 7 days ahead) and `parkhaus_modell_lang.joblib` (8 to 91 days ahead)
 - `app/` – Streamlit app
 - `docs/` – `exp-documentation.md` (all our experiments and results) and `feature-lookup.md` (all features of the models)
 

@@ -219,6 +219,8 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 data/raw/
+# The final table is saved compressed (parkhaus_stunden.csv.gz). The uncompressed file is too big for GitHub (>100 MB soon).
+data/processed/parkhaus_stunden.csv
 data/processed/predictions/
 .DS_Store
 
