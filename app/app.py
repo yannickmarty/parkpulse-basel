@@ -200,15 +200,18 @@ def belegung_medians_laden(heute):
     belegung["laenge"] = belegung.groupby("serie")["free"].transform("size")
 
     # Separate the two sensor issues:
-    # 1) veraltet_ids: feed stopped / closed (>2 days without new data)
+    # 1) veraltet_ids: feed stopped / closed (>2 days without new data, or missing completely from last 140 days) e.g. for Parkhaus Messe which got closed in november 2026 
     # 2) eingefroren_ids: feed still updating, but "free" stuck unchanged for >24h
     aktuell = belegung.groupby("id").tail(1)
     ist_veraltet = aktuell["datum"] < (heute - dt.timedelta(days=2))
-    veraltet_ids = set(aktuell.loc[ist_veraltet, "id"])
+    fehlende_ids = set(parkhaeuser["id"]) - set(aktuell["id"])
+    veraltet_ids = set(aktuell.loc[ist_veraltet, "id"]) | fehlende_ids
     eingefroren_ids = set(aktuell.loc[(aktuell["laenge"] > 24) & (~ist_veraltet), "id"])
 
-    # Remove all >24h frozen streaks before computing rolling medians (causal fallback fills any resulting gaps)
-    belegung = belegung[belegung["laenge"] <= 24].drop(columns=["free", "total", "wechsel", "serie", "laenge"])
+    # Remove >24h frozen sensor periods and impossible counter offset hours (free > adjusted total, same as in notebook 01)
+    # before calculating rolling medians, so "phantom" free spaces do not turn into 0% and pull forecasts down.
+    belegung = belegung[(belegung["laenge"] <= 24) & (belegung["free"] <= belegung["total"])]
+    belegung = belegung.drop(columns=["free", "total", "wechsel", "serie", "laenge"])
 
     median_7 = rolling_median_berechnen(belegung, KURZ_HORIZONT_TAGE, "auslastung_median_7")
     median_91 = rolling_median_berechnen(belegung, TAGE_VORAUS, "auslastung_median_91")
@@ -673,7 +676,7 @@ with tab_tag:
         else:
             st.warning(f"Expected to be full: {stunden_text(volle_stunden)}. Redirect the traffic to:")
             andere = prognose[(prognose["datum"] == datum) & (prognose["uhrzeit"].isin(volle_stunden))
-                              & (prognose["title"] != titel)]
+                              & (prognose["title"] != titel) & (~prognose["sensor_offline"])]
             # For every other car park: highest occupancy and fewest free spaces during these hours.
             # (With the average, a car park could be suggested that is itself full in one of these hours.)
             alternativen = andere.groupby(["id", "title"], as_index=False).agg(prognose=("prognose", "max"),
@@ -821,7 +824,8 @@ with tab_vergleich:
     kandidaten_tag = prognose[(prognose["datum"] == datum)
                               & (prognose["uhrzeit"] == suche_stunde)
                               & (prognose["freie_plaetze"] >= suche_plaetze)
-                              & (prognose["title"] != titel)].copy()   # only the other car parks
+                              & (prognose["title"] != titel)
+                              & (~prognose["sensor_offline"])].copy()   # only open, other car parks
     kandidaten_tag = mit_distanz(kandidaten_tag, start_id)
     kandidaten_tag = kandidaten_tag.sort_values(["distanz", "freie_plaetze"], ascending=[True, False])
 
@@ -1043,6 +1047,8 @@ with tab_live:
                 spalte1.metric(f"{titel} now", "—", "Sensor frozen (>24h unchanged)", delta_color="off")
                 spalte2.metric("Free spaces", "—")
                 spalte3.metric("Status", "⚠ sensor frozen")
+        else:
+            st.info(f":material/block: **{titel}** is currently not in the live feed (closed or offline).")
 
         # Warnings only for open car parks with reliable (non-frozen) live sensors
         aktiv = live_vergleich[live_vergleich["ist_zuverlaessig"]]
