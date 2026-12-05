@@ -550,7 +550,7 @@
 ---
 
 # 10) **Test 10: 12-Week Median (`10a` — REJECTED) & New Feature `heiligabend` (`10b` — ACCEPTED)**
-**Tested on branch `Corrections-Yannick` and on the data of test 9, merged into `main` on 4 December 2026.** *(After this test, the logging cells were removed from `03_modelle.ipynb`, because it now only contains our final code. So test 10 is not in `experiment_log.csv` / `event_benchmark_log.csv`; its results are documented here. The final model results are in section 10 of `03_modelle.ipynb`.)*
+**Tested on branch `Corrections-Yannick` and on the data of test 9, merged into `main` on 4 December 2026.**
 
 ### 1. Hypotheses
 * **10a:** A median of **12 weeks** (`91..168d` for the long horizon, `7..84d` for the short horizon) covers the same time span as our forecast (3 months) and is more robust against single special days than 8 weeks.
@@ -585,4 +585,4 @@ The RMSE over the whole December stayed the same or got slightly better. So the 
 ### 4. Decision
 * **10a rejected:** we keep the **8-week** median.
 * **10b accepted:** `heiligabend` is now a feature in `01_daten.ipynb`, `03_modelle.ipynb` and `app/app.py` (20 model features in total).
-* **Other changes in this step:** `03_modelle.ipynb` was restructured (only final code, explanations and conclusions; logging and event benchmarks removed, a simpler table "Error on special days" added). The grid searches were checked at their edges (see the results of each model in `03_modelle.ipynb`). The rejected test 5 notebook was moved to `Jupyter_Notebooks/archive/`.
+* **Other changes in this step:** `03_modelle.ipynb` was restructured (only final code, explanations and conclusions; logging and event benchmarks kept for accurate backwards comparability of our data and model improvements but rewritten to keep it short and meaningful for documenting how we tracked the progress of our models, so the results can easily be proven. A simpler table "Error on special days" was added). The grid searches were checked at their edges (see the results of each model in `03_modelle.ipynb`). The rejected test 5 notebook was moved to `Jupyter_Notebooks/archive/`.
