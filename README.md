@@ -39,7 +39,6 @@ Streamlit Cloud: choose a Python version close to the one we trained the models 
 We used AI tools (e.g. Claude by Anthropic) as a support during this project:
 - to explain concepts and error messages
 - to review our code and suggest simpler or more efficient solutions (e.g. parts of the residual analysis in `02_explorativ.ipynb`)
-- to restructure the notebooks, to write and improve explanations and conclusions in the markdown cells and in `docs/`
 - to analyse and compare the results of our experiments
 
-We wrote the first versions of the code ourselves. We checked all suggestions of the AI, ran all notebooks ourselves and made all decisions about the data, the features and the models as a group. We are responsible for the content of this project.
+We wrote the the very most of the code ourselves. We checked all suggestions of the AI, ran all notebooks ourselves and made all decisions about the data, the features and the models as a group.

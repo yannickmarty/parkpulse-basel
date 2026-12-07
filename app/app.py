@@ -525,14 +525,6 @@ eingefroren_ids = set(prognose.loc[prognose["sensor_eingefroren"], "id"].unique(
 offline_ids = set(prognose.loc[prognose["sensor_offline"], "id"].unique())
 eingefroren_titel = set(prognose.loc[prognose["sensor_eingefroren"], "title"].unique())
 offline_titel = set(prognose.loc[prognose["sensor_offline"], "title"].unique())
-defekte_titel = eingefroren_titel | offline_titel
-
-SENSOR_LEGENDE = (
-    "**Legend:**  \n"
-    "⚠ **Frozen sensor:** Live counter unchanged for >24h while reporting `offen` (filtered out as in notebook 01).  \n"
-    "⊘ **Closed / offline:** Car park is closed (`zu`) or data feed stopped (>2 days stale).  \n"
-    "*Forecasts for both automatically use clean historical fallback baselines.*"
-)
 
 
 def titel_mit_warnung(name):
@@ -566,55 +558,50 @@ max_datum = heute + dt.timedelta(days=TAGE_VORAUS - 1)
 if "datum_auswahl" not in st.session_state:
     st.session_state["datum_auswahl"] = heute
 
-b1, b2, b3 = st.sidebar.columns(3)
-if b1.button("Today"):
+# The buttons are below each other (not in 3 columns), so the whole word fits on the button
+if st.sidebar.button("Today", width="stretch"):
     st.session_state["datum_auswahl"] = heute
-if b2.button("Tomorrow"):
+if st.sidebar.button("Tomorrow", width="stretch"):
     st.session_state["datum_auswahl"] = min(heute + dt.timedelta(days=1), max_datum)
 samstag_tage = (5 - heute.weekday()) % 7 or 7
-if b3.button("Next Sat"):
+if st.sidebar.button("Next Saturday", width="stretch"):
     st.session_state["datum_auswahl"] = min(heute + dt.timedelta(days=samstag_tage), max_datum)
 
-datum = st.sidebar.date_input("Date", min_value=heute, max_value=max_datum,
+# min_value and max_value: in the calendar you can only click days we have a forecast for (next 91 days)
+datum = st.sidebar.date_input(f"Date (forecast until {max_datum:%d.%m.%Y})", min_value=heute, max_value=max_datum,
                               key="datum_auswahl", format="DD.MM.YYYY")
 
-with st.sidebar.expander(":material/tune: Thresholds & buffers", expanded=True):
+# expanded=False: the settings are closed at the start, so the sidebar stays short
+with st.sidebar.expander(":material/tune: Thresholds & buffers", expanded=False):
     voll = st.slider("Car park counts as full from (%)", 70, 100, 90)
     leer = st.slider("Car park counts as empty below (%)", 0, 50, 25)
     puffer = st.slider("Safety buffer for reservations (% of capacity)", 0, 30, 15,
                        help="These spaces are never released, because the forecast can be wrong.")
 
-st.sidebar.caption("Model: 2-tier HistGradientBoosting (notebook 03). "
-                   "Average error (MAE): ~6.7 pp (next 7 days) / ~7.7 pp (days 8–91).")
+# Legend for the symbols in front of some car park names (used in all tables of the app)
+st.sidebar.markdown("**Symbols**  \n"
+                    "⚠ Sensor frozen (no change for more than 24 hours)  \n"
+                    "⊘ Car park closed or no data for more than 2 days")
 
 
 # ----------------------------------------------------------------------------------
-# 7. The six tabs of the app
+# 7. The four tabs of the app
 # ----------------------------------------------------------------------------------
 
-tab_tag, tab_alle, tab_vergleich, tab_plan, tab_events, tab_live = st.tabs([
+tab_tag, tab_vergleich, tab_plan, tab_live = st.tabs([
     ":material/today: Daily forecast",
-    ":material/map: All car parks",
     ":material/compare_arrows: Compare car parks",
     ":material/calendar_month: 3-month planning",
-    ":material/celebration: Events & patterns",
     ":material/sensors: Live"
 ])
 
 
-# ---------- Tab 1: forecast for one car park and one day ----------
+# ---------- Tab 1: forecast for one car park and one day (+ all car parks on this day) ----------
 with tab_tag:
     tag = prognose[(prognose["title"] == titel) & (prognose["datum"] == datum)].sort_values("uhrzeit")
     kapazitaet = round(tag["total"].iloc[0])   # some capacities have .5 after the correction in notebook 01
 
     st.header(f"{titel} – {datum:%A, %d.%m.%Y}")
-
-    # Show clearly whether the chosen date uses the 1–7d short-horizon or 8–91d long-horizon model
-    if datum < heute + dt.timedelta(days=KURZ_HORIZONT_TAGE):
-        st.caption("Active model: Short-horizon HistGB (days 1–7, 8-week 7-day rolling baseline · ~6.7 pp avg. error).")
-    else:
-        st.caption("Active model: Long-horizon HistGB (days 8–91, 8-week 91-day rolling baseline · ~7.7 pp avg. error).")
-
     zeige_sensor_hinweis(titel)
 
     # Show special days, because they change the demand a lot
@@ -633,9 +620,8 @@ with tab_tag:
     spalte3.metric("Hours full", int((tag["prognose"] >= voll).sum()))
     spalte4.metric("Capacity", f"{kapazitaet} spaces")
     spalte5.metric("Expected revenue", f"CHF {tag['umsatz'].sum():,.0f}".replace(",", "'"))
-    spalte6.metric("Weather", f"{temp_min:.0f}–{temp_max:.0f} °C", f"{regen_summe:.1f} mm rain", delta_color="off")
-    st.caption("Revenue: rough estimate, every occupied space pays the hourly tariff "
-               "(season tickets are not taken into account).")
+    spalte6.metric("Weather", f"{temp_min:.0f}–{temp_max:.0f} °C", f"{regen_summe:.1f} mm rain", delta_color="off",
+                   delta_arrow="off")
 
     # Chart: occupancy over the day (with typical weekday baseline) or hourly revenue
     zeige_umsatz = st.checkbox("Show hourly revenue (CHF) instead of occupancy", value=False)
@@ -686,14 +672,11 @@ with tab_tag:
             alternativen = mit_distanz(alternativen, tag["id"].iloc[0])
             alternativen = alternativen.sort_values(["distanz", "freie_plaetze"], ascending=[True, False]).head(3)
             alternativen = alternativen[["title", "distanz", "prognose", "freie_plaetze"]].copy()
-            hat_warnung = alternativen["title"].isin(defekte_titel).any()
             alternativen["title"] = alternativen["title"].map(titel_mit_warnung)
             alternativen["freie_plaetze"] = alternativen["freie_plaetze"].astype(int)
             alternativen.columns = ["Car park", "Distance in km", "Max. occupancy in %", "Min. free spaces"]
             st.dataframe(alternativen.round({"Distance in km": 1, "Max. occupancy in %": 0}),
                          hide_index=True)
-            if hat_warnung:
-                st.caption(SENSOR_LEGENDE)
 
     # Measure 2: maintenance when the car park is almost empty
     with rechts:
@@ -718,8 +701,6 @@ with tab_tag:
                        f"({GESCHAEFTSZEIT_START}:00–{GESCHAEFTSZEIT_ENDE + 1}:00).")
         else:
             st.warning("No spaces should be released on this day.")
-        st.caption(f"Rule: fewest free spaces between {GESCHAEFTSZEIT_START}:00 and {GESCHAEFTSZEIT_ENDE + 1}:00 "
-                   f"minus a safety buffer of {puffer} % of the capacity.")
 
     # Measure 4: staff planning per shift
     with rechts:
@@ -736,12 +717,10 @@ with tab_tag:
             personen = 1 + int(belegt // PLAETZE_PRO_PERSON)
             personal.append({"Shift": name, "Max. occupied spaces": int(belegt), "Staff": personen})
         st.dataframe(pd.DataFrame(personal), hide_index=True)
-        st.caption(f"Rule: 1 person per shift + 1 person per {PLAETZE_PRO_PERSON} occupied spaces.")
 
-
-# ---------- Tab 2: all car parks on the chosen day ----------
-with tab_alle:
-    st.header(f"All car parks – {datum:%A, %d.%m.%Y}")
+    # All car parks on the chosen day (heatmap)
+    st.divider()
+    st.subheader(f"All car parks – {datum:%A, %d.%m.%Y}")
     st.write("Forecast occupancy in % per hour. Red = full (redirect traffic), green = free spaces.")
 
     alle = prognose[prognose["datum"] == datum]
@@ -763,11 +742,9 @@ with tab_alle:
             ax.text(spalte, zeile, f"{wert:.0f}", ha="center", va="center", fontsize=7.5, color=farbe)
     st.pyplot(fig)
     plt.close(fig)
-    if len(defekte_titel) > 0:
-        st.caption(SENSOR_LEGENDE)
 
 
-# ---------- Tab 3: compare car parks & find free spaces ----------
+# ---------- Tab 2: compare car parks ----------
 with tab_vergleich:
     st.header(f"Compare car parks – {datum:%A, %d.%m.%Y}")
 
@@ -789,7 +766,8 @@ with tab_vergleich:
         ax.set_xticks(range(24))
         ax.set_xlabel("Hour")
         ax.set_ylabel("Occupancy in %")
-        ax.legend(frameon=False)
+        # Legend below the chart (bbox_to_anchor), so it never covers the lines
+        ax.legend(frameon=False, ncol=4, loc="upper center", bbox_to_anchor=(0.5, -0.22))
         plot_stil(fig, ax)
         st.pyplot(fig)
         plt.close(fig)
@@ -809,45 +787,11 @@ with tab_vergleich:
                 "Est. revenue (CHF)": round(teil["umsatz"].sum())
             })
         st.dataframe(pd.DataFrame(zusammenfassung), hide_index=True)
-        if any(name in defekte_titel for name in auswahl):
-            st.caption(SENSOR_LEGENDE)
-
-    st.divider()
-    st.subheader("Find the best car park for a specific hour")
-    f1, f2 = st.columns(2)
-    if "suche_stunde" not in st.session_state:
-        st.session_state["suche_stunde"] = pd.Timestamp.now(tz="Europe/Zurich").hour
-    suche_stunde = f1.slider("Arrival hour", 0, 23, key="suche_stunde")
-    suche_plaetze = f2.number_input("Minimum free spaces needed", min_value=1, max_value=300, value=30, step=10)
-
-    start_id = parkhaeuser[parkhaeuser["title"] == titel]["id"].iloc[0]
-    kandidaten_tag = prognose[(prognose["datum"] == datum)
-                              & (prognose["uhrzeit"] == suche_stunde)
-                              & (prognose["freie_plaetze"] >= suche_plaetze)
-                              & (prognose["title"] != titel)
-                              & (~prognose["sensor_offline"])].copy()   # only open, other car parks
-    kandidaten_tag = mit_distanz(kandidaten_tag, start_id)
-    kandidaten_tag = kandidaten_tag.sort_values(["distanz", "freie_plaetze"], ascending=[True, False])
-
-    if len(kandidaten_tag) == 0:
-        st.warning(f"No other car park is expected to have at least {suche_plaetze} free spaces at {suche_stunde:02d}:00.")
-    else:
-        anzeige_suche = kandidaten_tag[["title", "distanz", "prognose", "freie_plaetze", "total"]].copy()
-        anzeige_suche["freie_plaetze"] = anzeige_suche["freie_plaetze"].astype(int)
-        anzeige_suche["total"] = anzeige_suche["total"].round().astype(int)   # 315.5 -> 316
-        hat_warnung_suche = anzeige_suche["title"].isin(defekte_titel).any()
-        anzeige_suche["title"] = anzeige_suche["title"].map(titel_mit_warnung)
-        anzeige_suche.columns = ["Car park", f"Distance from {titel} (km)", "Occupancy (%)", "Free spaces", "Capacity"]
-        st.dataframe(anzeige_suche.round({f"Distance from {titel} (km)": 1, "Occupancy (%)": 0}),
-                     hide_index=True)
-        if hat_warnung_suche:
-            st.caption(SENSOR_LEGENDE)
 
 
-# ---------- Tab 4: planning for the next 3 months ----------
+# ---------- Tab 3: planning for the next 3 months (+ upcoming events) ----------
 with tab_plan:
     st.header(f"{titel} – planning for the next {TAGE_VORAUS} days")
-    st.caption(f"Full 91-day horizon starting today ({heute:%d.%m.%Y}) — independent of the sidebar date.")
     zeige_sensor_hinweis(titel)
 
     ph = prognose[prognose["title"] == titel].copy()
@@ -892,26 +836,46 @@ with tab_plan:
     st.pyplot(fig)
     plt.close(fig)
 
-    # Calendar heatmap (Weekday x Week)
-    st.subheader("Calendar overview (daily average occupancy)")
-    kal = plan.reset_index().copy()
-    kal_dt = pd.to_datetime(kal["datum"])
-    kal["wochentag"] = kal_dt.dt.day_of_week
-    woche_montag = kal_dt - pd.to_timedelta(kal["wochentag"], unit="D")
-    kal["woche_label"] = woche_montag.dt.strftime("%d.%m.")
-    wochen = kal["woche_label"].drop_duplicates().tolist()
-    kal["woche_idx"] = kal["woche_label"].map({w: i for i, w in enumerate(wochen)})
+    # Upcoming holidays and events in the next 91 days (they often change the demand a lot)
+    st.subheader("Upcoming holidays & events")
+    event_spalten = ["feiertag_ch", "feiertag_de", "feiertag_fr", "schulfrei",
+                     "herbstmesse", "fasnacht", "weihnachtsmarkt", "fantasy_basel",
+                     "art_basel", "basel_tattoo", "fachmesse", "heiligabend"]
+    sondertage = ph[ph[event_spalten].any(axis=1)].copy()
 
-    kal_grid = kal.pivot(index="wochentag", columns="woche_idx", values="average").reindex(range(7))
-    fig, ax = plt.subplots(figsize=(10, 2.6))
-    bild = ax.imshow(kal_grid, cmap="RdYlGn_r", vmin=0, vmax=100, aspect="auto")
-    ax.set_xticks(range(len(wochen)), wochen)
-    ax.set_yticks(range(7), ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"])
-    ax.set_xlabel("Week starting (Monday)")
-    cbar = fig.colorbar(bild, label="Avg (%)")
-    plot_stil(fig, ax, gitter=False, cbar=cbar)
-    st.pyplot(fig)
-    plt.close(fig)
+    if len(sondertage) == 0:
+        st.info("No special events or holidays in the next 91 days.")
+    else:
+        # Text with the events of every hour, e.g. "School holidays, Weihnachtsmarkt"
+        sondertage["event"] = sondertage.apply(besondere_tage_text, axis=1)
+
+        # Days that follow each other and have the same events become ONE row (e.g. 16 days Weihnachtsmarkt).
+        # A new block starts when the events change or when there is a gap of more than 1 day
+        # (same idea with cumsum as the stuck-sensor filter in section 3).
+        sondertage = sondertage.sort_values(["datum", "uhrzeit"])
+        neuer_block = ((sondertage["event"] != sondertage["event"].shift())
+                       | (pd.to_datetime(sondertage["datum"]).diff() > pd.Timedelta(days=1)))
+        sondertage["block"] = neuer_block.cumsum()
+
+        event_liste = []
+        for block, gruppe in sondertage.groupby("block"):
+            start = gruppe["datum"].min()
+            ende = gruppe["datum"].max()
+            if start == ende:
+                datum_text = f"{start:%a %d.%m.%Y}"
+            else:
+                datum_text = f"{start:%a %d.%m.} – {ende:%a %d.%m.%Y}"
+            prognose_avg = gruppe["prognose"].mean()
+            event_liste.append({
+                "Date": datum_text,
+                "Days": gruppe["datum"].nunique(),
+                "Event / Holiday": gruppe["event"].iloc[0],
+                "Average (%)": round(prognose_avg),
+                "Peak (%)": round(gruppe["prognose"].max()),
+                "Vs. normal weekday (pp)": round(prognose_avg - gruppe["belegung_typisch"].mean()),
+                "Full hours": int((gruppe["prognose"] >= voll).sum())
+            })
+        st.dataframe(pd.DataFrame(event_liste), hide_index=True)
 
     st.subheader("Best days for maintenance (lowest average occupancy)")
     beste = plan.sort_values("average").head(5).reset_index()
@@ -939,70 +903,10 @@ with tab_plan:
                        file_name=f"plan_{titel}.csv", mime="text/csv")
 
 
-# ---------- Tab 5: upcoming events & historical patterns ----------
-with tab_events:
-    st.header(f"Events & historical patterns – {titel}")
-    st.caption(f"Upcoming 91 days from today ({heute:%d.%m.%Y}) and last 12 months of history — independent of the sidebar date.")
-    zeige_sensor_hinweis(titel)
-    st.write("Cross-border holidays (DE/FR) and major Basel events often drive sharp demand spikes.")
-
-    # Upcoming special days in the next 91 days for the selected car park
-    ph_events = prognose[prognose["title"] == titel].copy()
-    event_spalten = ["feiertag_ch", "feiertag_de", "feiertag_fr", "schulfrei",
-                     "herbstmesse", "fasnacht", "weihnachtsmarkt", "fantasy_basel",
-                     "art_basel", "basel_tattoo", "fachmesse", "heiligabend"]
-    sondertage = ph_events[ph_events[event_spalten].any(axis=1)]
-
-    if len(sondertage) == 0:
-        st.info("No special events or holidays in the next 91 days.")
-    else:
-        st.subheader("Upcoming holidays & events (next 91 days)")
-        event_liste = []
-        for tag_datum, gruppe in sondertage.groupby("datum"):
-            erste = gruppe.iloc[0]
-            typisch_avg = gruppe["belegung_typisch"].mean()
-            prognose_avg = gruppe["prognose"].mean()
-            event_liste.append({
-                "Date": f"{tag_datum:%a %d.%m.%Y}",
-                "Event / Holiday": besondere_tage_text(erste),
-                "Average (%)": round(prognose_avg),
-                "Peak (%)": round(gruppe["prognose"].max()),
-                "Vs. normal weekday (pp)": round(prognose_avg - typisch_avg),
-                "Full hours": int((gruppe["prognose"] >= voll).sum())
-            })
-        st.dataframe(pd.DataFrame(event_liste), hide_index=True)
-
-    st.divider()
-    st.subheader("Historical weekday pattern (last 12 months)")
-    st.caption("Average occupancy by weekday and hour from recorded sensor data.")
-
-    ph_id = parkhaeuser[parkhaeuser["title"] == titel]["id"].iloc[0]
-    hist = belegung_typisch[belegung_typisch["id"] == ph_id]
-    muster = hist.pivot(index="wochentag", columns="uhrzeit", values="belegung_typisch").reindex(range(7))
-
-    fig, ax = plt.subplots(figsize=(11, 3.4))
-    bild = ax.imshow(muster, cmap="RdYlGn_r", vmin=0, vmax=100, aspect="auto")
-    ax.set_xticks(range(24))
-    ax.set_yticks(range(7), ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"])
-    ax.set_xlabel("Hour")
-    cbar = fig.colorbar(bild, label="Typical occupancy in %")
-    plot_stil(fig, ax, gitter=False, cbar=cbar)
-
-    for zeile in range(7):
-        for spalte in range(24):
-            wert = muster.iloc[zeile, spalte]
-            if not pd.isna(wert):
-                farbe = "white" if (wert > 78 or wert < 22) else "#0F172A"
-                ax.text(spalte, zeile, f"{wert:.0f}", ha="center", va="center", fontsize=7.5, color=farbe)
-    st.pyplot(fig)
-    plt.close(fig)
-
-
-# ---------- Tab 6: live occupancy ----------
+# ---------- Tab 4: live occupancy ----------
 with tab_live:
     st.header("Live occupancy")
     stunde_jetzt = pd.Timestamp.now(tz="Europe/Zurich").hour
-    st.caption(f"Real-time monitoring for **today ({heute:%d.%m.%Y}, {stunde_jetzt:02d}:00)** — independent of the sidebar date.")
     if datum != heute:
         st.info(f"Live data and forecast comparison always show right now ({heute:%d.%m.%Y} at {stunde_jetzt:02d}:00), not the selected sidebar date ({datum:%d.%m.%Y}).")
 
@@ -1016,8 +920,7 @@ with tab_live:
         st.error("The live data of data.bs.ch is not available at the moment.")
 
     if live is not None:
-        st.caption(f"Source: data.bs.ch (dataset 100088), last update: "
-                   f"{live['published'].max():%d.%m.%Y %H:%M}")
+        st.write(f"Last update: {live['published'].max():%d.%m.%Y %H:%M}")
 
         # Compare live occupancy against forecast for this hour across all car parks
         erwartet_alle = prognose[(prognose["datum"] == heute) & (prognose["uhrzeit"] == stunde_jetzt)][["id", "prognose"]]
@@ -1105,12 +1008,6 @@ with tab_live:
                 "total": st.column_config.NumberColumn("Capacity", format="%d"),
                 "status_text": "Status"
             })
-            st.caption(
-                "**Legend (greyed rows excluded from live alerts):**  \n"
-                "⚠ **Frozen sensor:** Live counter unchanged for >24h while reporting `offen` (filtered out as in notebook 01).  \n"
-                "⊘ **Closed / offline:** Car park is closed (`zu`) or data feed stopped (>2 days stale).  \n"
-                "*Live/Diff are hidden (`—`) and forecasts use clean historical fallback values.*"
-            )
 
         with rechts:
             live_vergleich["farbe"] = "#2e9e44"
@@ -1118,3 +1015,5 @@ with tab_live:
             live_vergleich.loc[~live_vergleich["ist_zuverlaessig"], "farbe"] = "#94A3B8"
             live_vergleich["groesse"] = 20 + live_vergleich["total"] / 10
             st.map(live_vergleich, latitude="lat", longitude="lon", color="farbe", size="groesse")
+            # Legend for the colours of the map (same colours as above)
+            st.markdown(f":green[●] free  \n:red[●] full (from {voll} %)  \n:gray[●] closed or sensor problem")
